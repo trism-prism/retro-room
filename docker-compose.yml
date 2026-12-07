@@ -1,0 +1,42 @@
+# Local dev stack. Credentials here are throwaway dev values for a DB that only listens on localhost.
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: retro
+      POSTGRES_PASSWORD: retro
+      POSTGRES_DB: retro
+    ports:
+      # Host port 5433 (not 5432) so it doesn't clash with a locally installed Postgres. Tests use it too.
+      - "127.0.0.1:${RR_DB_PORT:-5433}:5432"
+    volumes:
+      - dbdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U retro -d retro"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  server:
+    build: ./server
+    environment:
+      DATABASE_URL: postgresql://retro:retro@db:5432/retro
+      ALLOWED_ORIGINS: http://localhost:5173,http://127.0.0.1:5173
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${RR_SERVER_PORT:-8000}:8000"
+    restart: unless-stopped
+
+  client:
+    build: ./client
+    environment:
+      API_TARGET: http://server:8000
+    depends_on:
+      - server
+    ports:
+      - "${RR_CLIENT_PORT:-5173}:5173"
+
+volumes:
+  dbdata:
