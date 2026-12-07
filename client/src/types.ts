@@ -1,0 +1,134 @@
+export type Phase = 'write' | 'group' | 'vote' | 'discuss' | 'closed'
+export type ColumnKey = 'went_well' | 'to_improve' | 'ideas'
+
+export const PHASES: Phase[] = ['write', 'group', 'vote', 'discuss', 'closed']
+export const COLUMNS: { key: ColumnKey; label: string }[] = [
+  { key: 'went_well', label: 'Went well' },
+  { key: 'to_improve', label: 'To improve' },
+  { key: 'ideas', label: 'Ideas' },
+]
+export const PHASE_LABELS: Record<Phase, string> = {
+  write: 'Write',
+  group: 'Group',
+  vote: 'Vote',
+  discuss: 'Discuss',
+  closed: 'Closed',
+}
+
+export interface User {
+  id: string
+  username: string
+  email: string
+}
+
+export interface RetroSummary {
+  id: string
+  title: string
+  phase: Phase
+  facilitator_id: string
+  member_count: number
+  created_at: string
+  updated_at: string
+}
+
+/** A note as presented to this viewer. Placeholders (other people's notes during `write`) have no text. */
+export interface Note {
+  id: string
+  column_key: ColumnKey
+  author_id: string
+  group_id: string | null
+  created_at: string
+  text?: string
+  version?: number
+  placeholder?: boolean
+}
+
+export interface Group {
+  id: string
+  column_key: ColumnKey
+  created_at: string
+  title?: string
+  placeholder?: boolean
+}
+
+export interface Tombstone {
+  id: string
+  deleted: true
+}
+
+export interface BoardInfo {
+  id: string
+  title: string
+  phase: Phase
+  facilitator_id: string
+  vote_budget: number
+  timer_ends_at: string | null
+}
+
+export interface Member {
+  user_id: string
+  username: string
+}
+
+export interface ActionItem {
+  id: string
+  text: string
+  owner_id: string | null
+  done: boolean
+  created_by: string
+  created_at: string
+}
+
+export interface PresenceUser {
+  user_id: string
+  tabs: number
+}
+
+export interface Changes {
+  notes?: (Note | Tombstone)[]
+  groups?: (Group | Tombstone)[]
+  board?: BoardInfo
+  members?: Member[]
+  action_items?: ActionItem[]
+  my_votes?: Record<string, number>
+}
+
+export interface SnapshotFrame {
+  type: 'snapshot'
+  seq: number
+  op_id?: string
+  server_now: string
+  me: { user_id: string; username: string }
+  board: BoardInfo
+  members: Member[]
+  notes: Note[]
+  groups: Group[]
+  my_votes: Record<string, number>
+  vote_totals: Record<string, number> | null
+  action_items: ActionItem[]
+  presence: PresenceUser[]
+}
+
+export interface OpFrame {
+  type: 'op'
+  seq: number
+  op_id?: string
+  kind: string
+  changes: Changes
+}
+
+export interface ErrorFrame {
+  type: 'error'
+  op_id?: string
+  code: string
+  detail: string
+  current?: Changes
+}
+
+export type ServerFrame =
+  | SnapshotFrame
+  | OpFrame
+  | ErrorFrame
+  | { type: 'ack'; op_id: string; current?: Changes }
+  | { type: 'presence'; users: PresenceUser[] }
+  | { type: 'pong'; server_now: string }

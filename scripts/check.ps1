@@ -2,7 +2,8 @@
 # scripts/check.ps1: the deterministic "done" gate for humans, agents, Orca automations and CI.
 #   pwsh -NoProfile -File scripts/check.ps1 -Tier fast|quick|full
 #   fast: lint      quick: + typecheck, tests      full: + client build
-# Exit code 0 = pass. Steps skip cleanly until server/ and client/ exist (v1-core fills them in).
+# Exit code 0 = pass. pytest needs Postgres: the script starts `docker compose up -d db` unless
+# TEST_ADMIN_DATABASE_URL is set (CI points it at a service container instead).
 param([ValidateSet('fast', 'quick', 'full')][string]$Tier = 'quick')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
@@ -16,12 +17,23 @@ function Step([string]$Name, [string[]]$Tiers, [scriptblock]$Run) {
 }
 $hasServer = Test-Path 'server/pyproject.toml'
 $hasClient = Test-Path 'client/package.json'
+function Ensure-Db {
+    if ($env:TEST_ADMIN_DATABASE_URL) { return }
+    $running = @(docker compose ps --status running --services 2>$null)
+    if ($running -notcontains 'db') { docker compose up -d db | Out-Host; if ($LASTEXITCODE) { throw 'docker compose up -d db failed (is Docker running?)' } }
+    $deadline = (Get-Date).AddSeconds(60)
+    while ((docker inspect -f '{{.State.Health.Status}}' (docker compose ps -q db)) -ne 'healthy') {
+        if ((Get-Date) -gt $deadline) { throw 'db did not become healthy within 60s' }
+        Start-Sleep -Milliseconds 500
+    }
+    $global:LASTEXITCODE = 0
+}
 $py = if (Test-Path 'server/.venv/Scripts/python.exe') { 'server/.venv/Scripts/python.exe' } elseif (Test-Path 'server/.venv/bin/python') { 'server/.venv/bin/python' } else { 'python' }
 try {
     Step 'docs present' @('fast', 'quick', 'full') { foreach ($f in 'docs/PRD.md', 'docs/EDGE_CASES.md') { if (-not (Test-Path $f)) { throw "missing $f" } } }
     if ($hasServer) {
         Step 'ruff' @('fast', 'quick', 'full') { & $py -m ruff check server/app server/tests }
-        Step 'pytest' @('quick', 'full') { Push-Location server; try { & ../$py -m pytest -q } finally { Pop-Location } }
+        Step 'pytest' @('quick', 'full') { Ensure-Db; Push-Location server; try { & ../$py -m pytest -q } finally { Pop-Location } }
     }
     if ($hasClient) {
         Step 'typecheck' @('quick', 'full') { Push-Location client; try { npx tsc -b } finally { Pop-Location } }
