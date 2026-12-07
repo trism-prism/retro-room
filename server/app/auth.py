@@ -79,7 +79,9 @@ PoolDep = Annotated[asyncpg.Pool, Depends(get_pool)]
 # --- request bodies (EDGE V1-V3: explicit limits, trimmed strings) ---
 
 Username = Annotated[
-    str, StringConstraints(strip_whitespace=True, to_lower=True, min_length=3, max_length=32, pattern=r"^[a-z0-9_]+$")
+    # Pattern runs before to_lower, so it accepts either case; the stored username is always lowercase.
+    str,
+    StringConstraints(strip_whitespace=True, to_lower=True, min_length=3, max_length=32, pattern=r"^[A-Za-z0-9_]+$"),
 ]
 Email = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=3, max_length=254, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")

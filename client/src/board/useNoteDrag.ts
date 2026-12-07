@@ -50,6 +50,7 @@ export function useNoteDrag(enabled: boolean, onDrop: (noteId: string, target: D
     (e: React.PointerEvent<HTMLElement>, noteId: string) => {
       if (!enabled || e.button !== 0) return
       if ((e.target as HTMLElement).closest('button, input, textarea, select, a')) return
+      e.preventDefault() // no text selection while dragging
       pending.current = { noteId, x: e.clientX, y: e.clientY, rect: e.currentTarget.getBoundingClientRect() }
 
       const move = (ev: PointerEvent) => {

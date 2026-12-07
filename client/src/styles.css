@@ -367,6 +367,7 @@ button.icon {
   display: grid;
   gap: 0.5rem;
   min-height: 12rem;
+  align-content: start;
   border-top: 4px solid var(--border);
   transition: background 0.1s;
 }

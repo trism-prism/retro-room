@@ -1,6 +1,5 @@
 # orca.yaml: Orca reads this at the repo root when it creates a worktree.
 # scripts.setup runs once per new worktree. Keep it idempotent and fast; never put secrets here.
-# v1-core replaces this with the real install (client npm ci + server venv / pip install -e '.[dev]').
 scripts:
   setup: |
-    echo "retro-room: no setup yet (scaffold arrives in feat/v1-core)"
+    pwsh -NoProfile -File scripts/setup.ps1
