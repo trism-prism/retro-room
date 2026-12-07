@@ -111,7 +111,7 @@ class Room:
                 await asyncio.wait_for(self._wake.wait(), timeout)
             self._wake.clear()
             async with self.lock:
-                self._drain()
+                await self._drain()
                 if not self.pending:
                     gap_since = None
                 elif gap_since is None:
@@ -121,10 +121,10 @@ class Room:
                     # Skip it: clients detect the gap and resync from a snapshot (EDGE W11).
                     log.warning("room %s: seq %s never published, skipping", self.board_id, self.next_seq)
                     self.next_seq = min(self.pending)
-                    self._drain()
+                    await self._drain()
                     gap_since = time.monotonic() if self.pending else None
 
-    def _drain(self) -> None:
+    async def _drain(self) -> None:
         while self.pending:
             low = min(self.pending)
             if low > self.next_seq:
@@ -133,6 +133,9 @@ class Room:
             if low == self.next_seq:
                 self.next_seq += 1
             self._deliver(result)
+            # Let writer tasks run between frames: a burst must only overflow consumers that are actually
+            # slow, not every queue at once (EDGE W7).
+            await asyncio.sleep(0)
 
     def _deliver(self, result: OpResult) -> None:
         presence = self.presence() if result.state is not None else []

@@ -20,8 +20,8 @@ import type {
   PresenceUser,
   ServerFrame,
   SnapshotFrame,
-} from '../types'
-import { uuid } from '../uuid'
+} from '../types.ts'
+import { uuid } from '../uuid.ts'
 
 export interface BoardState {
   seq: number

@@ -55,24 +55,38 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
+class ServerThread:
+    """A real uvicorn server in a background thread. Tests that need a restart stop one and start another."""
+
+    def __init__(self) -> None:
+        self.port = _free_port()
+        self.base = f"127.0.0.1:{self.port}"
+        app = create_app(Settings(database_url=TEST_URL, allowed_origins=frozenset({ORIGIN})))
+        self.server = uvicorn.Server(
+            uvicorn.Config(app, host="127.0.0.1", port=self.port, log_level="warning", ws_max_size=65536)
+        )
+        self.thread = threading.Thread(target=self.server.run, daemon=True)
+
+    def start(self) -> "ServerThread":
+        self.thread.start()
+        deadline = time.monotonic() + 30
+        while not self.server.started:
+            if not self.thread.is_alive() or time.monotonic() > deadline:
+                raise RuntimeError("test server failed to start (is `docker compose up -d db` running?)")
+            time.sleep(0.05)
+        return self
+
+    def stop(self) -> None:
+        self.server.should_exit = True
+        self.thread.join(timeout=15)
+
+
 @pytest.fixture(scope="session")
 def live_server() -> str:
     asyncio.run(_ensure_test_db())
-    port = _free_port()
-    app = create_app(Settings(database_url=TEST_URL, allowed_origins=frozenset({ORIGIN})))
-    server = uvicorn.Server(
-        uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning", ws_max_size=65536, lifespan="on")
-    )
-    thread = threading.Thread(target=server.run, daemon=True)
-    thread.start()
-    deadline = time.monotonic() + 30
-    while not server.started:
-        if not thread.is_alive() or time.monotonic() > deadline:
-            raise RuntimeError("test server failed to start (is `docker compose up -d db` running?)")
-        time.sleep(0.05)
-    yield f"127.0.0.1:{port}"
-    server.should_exit = True
-    thread.join(timeout=10)
+    srv = ServerThread().start()
+    yield srv.base
+    srv.stop()
 
 
 async def _truncate() -> None:

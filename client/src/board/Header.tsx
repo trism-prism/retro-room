@@ -3,6 +3,7 @@ import { api, ApiError } from '../api'
 import { PHASE_LABELS, PHASES, type Phase } from '../types'
 import { remainingVotes } from './Columns'
 import { useBoard, userColor } from './context'
+import { remainingMs, timerLabel } from './time'
 
 export function PhaseBar() {
   const { state, actions, isFacilitator, online } = useBoard()
@@ -43,13 +44,6 @@ export function PhaseBar() {
   )
 }
 
-function format(ms: number): string {
-  const total = Math.ceil(ms / 1000)
-  const m = Math.floor(total / 60)
-  const s = total % 60
-  return `${m}:${String(s).padStart(2, '0')}`
-}
-
 export function Timer() {
   const { state, view, actions, isFacilitator, online } = useBoard()
   const [minutes, setMinutes] = useState(5)
@@ -61,18 +55,16 @@ export function Timer() {
     return () => clearInterval(t)
   }, [endsAt])
   // EDGE T1: remaining time uses the server clock (local clock + measured offset), never the local clock alone.
-  const remaining = endsAt ? Date.parse(endsAt) - (Date.now() + view.offsetMs) : null
+  const remaining = remainingMs(endsAt, Date.now(), view.offsetMs)
   const closed = state.board.phase === 'closed'
 
   return (
     <div className="timer">
       {remaining === null ? (
-        <span className="muted">No timer</span>
-      ) : remaining > 0 ? (
-        <span className={`time ${remaining < 30_000 ? 'low' : ''}`}>{format(remaining)}</span>
+        <span className="muted">{timerLabel(remaining)}</span>
       ) : (
-        // EDGE T3: purely visual. The phase doesn't change and no op is sent.
-        <span className="time up">Time's up</span>
+        // EDGE T3: purely visual at zero. The phase doesn't change and no op is sent.
+        <span className={`time ${remaining <= 0 ? 'up' : remaining < 30_000 ? 'low' : ''}`}>{timerLabel(remaining)}</span>
       )}
       {isFacilitator && !closed && (
         <span className="row">
