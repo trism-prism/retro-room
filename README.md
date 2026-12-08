@@ -157,20 +157,20 @@ Close codes: `1008` no access · `4001` logged out (that session's sockets close
 - **`scripts/simulate.py --users 8 --seconds 60 --restart --workers 2`**: 8 clients spread over two worker processes, one of which is killed and restarted mid-run, with undo and redo mixed into every phase and a random template. Three consecutive passes; one of them:
 
 ```
-  .. forcing a restart of worker 2 of 2 during `vote`
+  .. forcing a restart of worker 2 of 2 during `group`
 
 client                sent    ok  acks  errors  frames  reconn  resync  result
-sim76de06_0            285   195     0      90    1856       0       0  PASS
-sim76de06_1            324   181     0     136    1915       4       0  PASS
-sim76de06_2            312   171     0     131    1903       1       0  PASS
-sim76de06_3            301   188     0     101    1866       5       0  PASS
-sim76de06_4            305   161     0     136    1896       2       0  PASS
-sim76de06_5            355   164     0     144    1930       4       0  PASS
-sim76de06_6            290   189     0      87    1818       5       0  PASS
-sim76de06_7            271   165     0      88    1778       6       0  PASS
+sim135894_0            398   208     0     190    2207       0       0  PASS
+sim135894_1            381   201     0     173    2108       3       0  PASS
+sim135894_2            398   212     0     177    2173       3       0  PASS
+sim135894_3            395   177     0     180    2095       5       0  PASS
+sim135894_4            363   203     0     150    2113       2       0  PASS
+sim135894_5            388   170     0     183    2076       4       0  PASS
+sim135894_6            400   201     0     198    2216       1       0  PASS
+sim135894_7            352   185     0     138    2010       6       0  PASS
 
-board seq 1434 · notes 199 · groups 36 · votes 22 · action items 107 · template mad-sad-glad · workers 2 · restart yes · reveal seq 390
-rejections by code: budget_exhausted=684, phase_closed=108, empty=28, gone=25, conflict=24, no_vote=23, target_gone=17, invalid=4
+board seq 1577 · notes 238 · groups 41 · votes 24 · action items 140 · template mad-sad-glad · workers 2 · restart yes · reveal seq 445
+rejections by code: budget_exhausted=1202, no_vote=57, empty=39, conflict=29, target_gone=23, gone=22, invalid=13, phase_closed=4
 
   [PASS] client state == fresh snapshot (every client)
   [PASS] fresh snapshot == DB (every client)
