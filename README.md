@@ -6,7 +6,7 @@
 
 React 19 + TypeScript + Vite · FastAPI + Python 3.12 · PostgreSQL 16 through asyncpg with raw SQL · plain WebSockets. There are no sync, CRDT, realtime or drag-and-drop libraries: the sync model is the point of the project.
 
-Spec: [`docs/PRD.md`](docs/PRD.md) · concurrency contract: [`docs/EDGE_CASES.md`](docs/EDGE_CASES.md) · deploy: [`docs/DEPLOY.md`](docs/DEPLOY.md)
+Spec: [`docs/PRD.md`](docs/PRD.md) · concurrency contract: [`docs/EDGE_CASES.md`](docs/EDGE_CASES.md) · deploy: [`docs/DEPLOY.md`](docs/DEPLOY.md) · load test: [`docs/LOADTEST.md`](docs/LOADTEST.md)
 
 **Live demo:** _coming soon (Fly.io)._ Log in as `demo_alex` / `demo_sam` / `demo_kai` to see a retro in every phase.
 
@@ -35,6 +35,15 @@ server/.venv/Scripts/python scripts/simulate.py --users 8 --seconds 60 --restart
 ```
 
 `check.ps1` starts `docker compose up -d db` itself if needed. CI runs the same script against a `postgres:16` service container (`.github/workflows/check.yml`).
+
+### Load test
+
+```sh
+server/.venv/Scripts/python scripts/loadtest.py ramp --workers 1 --rates 10,20,30,40 --out docs/loadtest/ramp-w1.csv
+server/.venv/Scripts/python scripts/loadtest.py profile --out docs/loadtest/profile-durable.csv
+```
+
+An open-loop load generator: it starts its own workers, puts one board in `group`, and sends `note.move` from 8 sockets at fixed rates, recording round-trip percentiles and lock waiters. The full set of experiments and the reasoning about the ceiling are in [`docs/LOADTEST.md`](docs/LOADTEST.md). It isn't part of `check.ps1`: it takes minutes, and its numbers depend on the machine.
 
 ### Production image
 
@@ -262,7 +271,7 @@ Every ID in [`docs/EDGE_CASES.md`](docs/EDGE_CASES.md), with the test that cover
 - **Carry-over brings every member of the earlier retro along**, since action-item owners must be members. Remove people by not carrying over, for now: there's no "remove member".
 - **Undo availability is per worker.** The undo/redo counts are pushed to your tabs on the same worker; a tab on another worker catches up on its next op or reconnect. The undo itself works from any tab.
 - **A crashed worker's presence lingers for up to 30 s** (until its heartbeat expires). A clean shutdown removes it immediately.
-- **The board row lock is the per-board throughput ceiling.** It's right for 2–8 people; it isn't for hundreds of writers on one board.
+- **The board row lock is the per-board throughput ceiling:** about 30 ops/s per board at p99 ≈ 200 ms on the author's laptop, against a few ops/s from a real team ([`docs/LOADTEST.md`](docs/LOADTEST.md) has the method, numbers and what would raise it). It's right for 2–8 people; it isn't for hundreds of writers on one board.
 - **No browser-automation test suite.** The UI-only parts of I1 (buttons disabled while a request is in flight), F3 (loading/error states, the status pill) and W5's abandoned-drag rule were verified by hand in two browsers, not by an automated test.
 - **C9 has no dedicated deadlock test.** The lock order is enforced by construction (every write first takes the board row lock), and the simulator exercises it under load.
 - **Stepping back from `group` to `write` re-hides text**, group titles included, because visibility always follows the current phase.

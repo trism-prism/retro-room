@@ -7,7 +7,7 @@
 2. `docs/LOADTEST.md`: method, machine, charts, the ops/s per board where p99 degrades, evidence that the board row lock is the ceiling (lock waits), and what would raise it.
 
 ## Acceptance criteria
-- [ ] Script reproducible from the README command. Charts committed. `check.ps1 -Tier full` green. PR opened, not merged.
+- [x] Script reproducible from the README command. Charts committed. `check.ps1 -Tier full` green. PR opened, not merged.
 
 ## Waiting on you
-_(Nothing yet.)_
+- Nothing blocking. Numbers are from the owner's laptop on mains power. On battery and under memory pressure, the same profile ran 4–7× slower, so rerun on mains power if you regenerate them.

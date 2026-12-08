@@ -1,0 +1,16 @@
+commit,statement,median_ms,p90_ms
+durable,BEGIN;,0.55,1.26
+durable,"UPDATE boards b SET seq = b.seq + 1, updated_at = now() WHERE b.id = $",0.72,1.46
+durable,SELECT * FROM notes WHERE id = $1 AND board_id = $2,0.58,1.27
+durable,SELECT * FROM notes WHERE id = $1 AND board_id = $2,0.57,1.2
+durable,SELECT * FROM groups WHERE board_id = $1 AND id = ANY($2::uuid[]) ORDE,0.56,1.14
+durable,SELECT * FROM notes WHERE board_id = $1 AND (id = ANY($2::uuid[]) OR g,0.61,1.2
+durable,"UPDATE notes SET group_id = $1, column_key = $2 WHERE id = $3 RETURNIN",0.6,1.27
+durable,DELETE FROM undo_steps WHERE board_id = $1 AND user_id = $2 AND undone,0.56,1.16
+durable,"INSERT INTO undo_steps (board_id, user_id, undo, redo) VALUES ($1, $2,",0.65,1.16
+durable,DELETE FROM undo_steps WHERE id IN ( SELECT id FROM undo_steps WHERE b,0.6,1.09
+durable,"INSERT INTO board_ops (board_id, seq, kind, user_id, op_id, payload) V",0.63,1.13
+durable,"SELECT pg_notify($1, $2)",0.51,0.92
+durable,COMMIT;,2.24,11.29
+durable,SELECT pg_advisory_unlock_all(); CLOSE ALL; UNLISTEN *; RESET ALL;,0.67,1.61
+durable,TOTAL run_op (incl. pool acquire/release),10.44,25.38
