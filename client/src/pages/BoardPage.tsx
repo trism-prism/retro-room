@@ -5,8 +5,9 @@ import { makeActions } from '../board/actions'
 import { Columns } from '../board/Columns'
 import { BoardContext, type BoardCtx } from '../board/context'
 import { Discuss } from '../board/Discuss'
-import { FacilitatorTools, Invite, PhaseBar, Presence, Timer, UndoControls } from '../board/Header'
+import { FacilitatorTools, Invite, PhaseBar, Presence, UndoControls, VoteBudget } from '../board/Header'
 import { BoardStore, type Status } from '../board/store'
+import { useAnnouncer } from '../board/useAnnouncer'
 
 const PILL_TEXT: Record<Status, string> = {
   connecting: 'Connecting…',
@@ -24,9 +25,15 @@ function StatusPill({ status }: { status: Status }) {
   )
 }
 
+const HINTS: Partial<Record<string, string>> = {
+  write: 'Your notes are private until the facilitator starts Group.',
+  group: 'Drag a note onto another to group them, or use Move. Drop on a column to take it out of a group.',
+  vote: 'Votes stay hidden until Discuss.',
+}
+
 const STATUS_TEXT: Partial<Record<Status, string>> = {
   connecting: 'Connecting…',
-  reconnecting: 'Reconnecting… changes are paused until we are back.',
+  reconnecting: 'Reconnecting… Changes are paused until you’re back online.',
 }
 
 export function BoardPage() {
@@ -40,6 +47,7 @@ export function BoardPage() {
   }, [store])
   const view = useSyncExternalStore(store.subscribe, store.getView)
   const actions = useMemo(() => makeActions(store), [store])
+  const announcement = useAnnouncer(view.state, view)
 
   // Auto-dismiss notices.
   useEffect(() => {
@@ -91,34 +99,33 @@ export function BoardPage() {
           <div className="banner">This retro is closed. It's read-only, but action items can still be ticked off.</div>
         )}
         <header className="board-header">
-          <div className="row space">
-            <span className="row">
+          <div className="board-meta">
+            <div className="board-title">
               <h1>{state.board.title}</h1>
               <StatusPill status={view.status} />
-            </span>
-            <span className="row">
-              <UndoControls />
-              <Timer />
-            </span>
+            </div>
+            <div className="row wrap">
+              <Presence />
+              <Invite />
+            </div>
           </div>
           <PhaseBar />
-          <div className="row space wrap">
-            <Presence />
-            <Invite />
+          <div className="board-meta">
+            <div className="row wrap">
+              {phase === 'vote' && <VoteBudget />}
+              {HINTS[phase] && <p className="hint">{HINTS[phase]}</p>}
+            </div>
+            <div className="row wrap">
+              <FacilitatorTools />
+              {phase !== 'closed' && <UndoControls />}
+            </div>
           </div>
-          <FacilitatorTools />
-          {phase === 'write' && (
-            <p className="hint muted small">Notes stay private until the facilitator moves to Group.</p>
-          )}
-          {phase === 'group' && (
-            <p className="hint muted small">
-              Drag a note onto another note to group them, onto a group to join it, or onto a column to ungroup.
-            </p>
-          )}
-          {phase === 'vote' && <p className="hint muted small">Other people's votes stay hidden until Discuss.</p>}
         </header>
         {phase === 'discuss' || phase === 'closed' ? <Discuss /> : <Columns />}
       </main>
+      <div className="visually-hidden" aria-live="polite">
+        {announcement}
+      </div>
       <div className="toasts" role="status" aria-live="polite">
         {view.notices.map((n) => (
           <div key={n.id} className={`toast ${n.code}`}>

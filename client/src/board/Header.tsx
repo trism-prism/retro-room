@@ -1,46 +1,119 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { api, ApiError } from '../api'
 import { PHASE_LABELS, PHASES, type Phase } from '../types'
 import { remainingVotes } from './Columns'
 import { useBoard, userColor } from './context'
 import { remainingMs, timerLabel } from './time'
 
+/** A modal confirmation for things that can't be taken back. Native <dialog>: focus trap and Escape for free. */
+export function ConfirmDialog({
+  open,
+  title,
+  children,
+  confirmLabel,
+  onConfirm,
+  onCancel,
+}: {
+  open: boolean
+  title: string
+  children: ReactNode
+  confirmLabel: string
+  onConfirm: () => void
+  onCancel: () => void
+}) {
+  const ref = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    const d = ref.current
+    if (!d) return
+    if (open && !d.open) d.showModal()
+    if (!open && d.open) d.close()
+  }, [open])
+  return (
+    <dialog ref={ref} className="confirm" aria-labelledby="confirm-title" onClose={onCancel}>
+      <h2 id="confirm-title">{title}</h2>
+      <div className="muted">{children}</div>
+      <div className="row">
+        <button onClick={onCancel} autoFocus>
+          Cancel
+        </button>
+        <button className="primary" onClick={onConfirm}>
+          {confirmLabel}
+        </button>
+      </div>
+    </dialog>
+  )
+}
+
 export function PhaseBar() {
   const { state, actions, isFacilitator, online } = useBoard()
+  const [confirming, setConfirming] = useState(false)
   const phase = state.board.phase
   const i = PHASES.indexOf(phase)
   const next = PHASES[i + 1]
   const prev = i > 0 && phase !== 'closed' ? PHASES[i - 1] : undefined
 
   function go(to: Phase) {
-    if (to === 'closed' && !confirm('Close this retro? It becomes read-only (action items can still be ticked off).')) return
-    actions.setPhase(to)
+    if (to === 'closed') setConfirming(true)
+    else actions.setPhase(to)
   }
 
   return (
     <div className="phase-bar">
-      <ol className="stepper">
+      <ol className="stepper" aria-label="Retro phases">
         {PHASES.map((p, j) => (
-          <li key={p} className={j === i ? 'current' : j < i ? 'done' : ''}>
-            {PHASE_LABELS[p]}
+          <li key={p} className={j === i ? 'current' : j < i ? 'done' : ''} aria-current={j === i ? 'step' : undefined}>
+            <span className="step-num" aria-hidden>
+              {j < i ? '✓' : j + 1}
+            </span>
+            <span className="step-label">{PHASE_LABELS[p]}</span>
           </li>
         ))}
       </ol>
+      <Timer />
       {isFacilitator && (
-        <span className="row">
+        <span className="phase-actions">
           {prev && (
-            <button disabled={!online} onClick={() => go(prev)}>
-              ← Back to {PHASE_LABELS[prev]}
+            <button className="ghost" disabled={!online} onClick={() => go(prev)}>
+              Back to {PHASE_LABELS[prev]}
             </button>
           )}
           {next && (
             <button className="primary" disabled={!online} onClick={() => go(next)}>
-              {next === 'closed' ? 'Close retro' : `Next: ${PHASE_LABELS[next]} →`}
+              {next === 'closed' ? 'Close retro' : `Start ${PHASE_LABELS[next]}`}
             </button>
           )}
         </span>
       )}
+      <ConfirmDialog
+        open={confirming}
+        title="Close this retro?"
+        confirmLabel="Close retro"
+        onCancel={() => setConfirming(false)}
+        onConfirm={() => {
+          setConfirming(false)
+          actions.setPhase('closed')
+        }}
+      >
+        Notes and votes become read-only for everyone. Action items can still be ticked off.
+      </ConfirmDialog>
     </div>
+  )
+}
+
+/** Votes left as dots: filled = still to spend. */
+export function VoteBudget() {
+  const { state } = useBoard()
+  const budget = state.board.vote_budget
+  const left = remainingVotes(budget, state.myVotes)
+  return (
+    <span className="budget" role="status">
+      <span className="budget-dots" aria-hidden>
+        {Array.from({ length: budget }, (_, k) => (
+          <i key={k} className={k < left ? 'left' : ''} />
+        ))}
+      </span>
+      {left === 0 ? 'All votes used' : `${left} of ${budget} votes left`}
+    </span>
   )
 }
 
@@ -61,12 +134,18 @@ export function Timer() {
   return (
     <div className="timer">
       {remaining === null ? (
-        <span className="muted">{timerLabel(remaining)}</span>
+        !isFacilitator && <span className="muted small">{timerLabel(remaining)}</span>
       ) : (
         // EDGE T3: purely visual at zero. The phase doesn't change and no op is sent.
-        <span className={`time ${remaining <= 0 ? 'up' : remaining < 30_000 ? 'low' : ''}`}>{timerLabel(remaining)}</span>
+        <span
+          className={`time ${remaining <= 0 ? 'up' : remaining < 30_000 ? 'low' : ''}`}
+          role="timer"
+          aria-label={remaining <= 0 ? "Time's up" : `Time left ${timerLabel(remaining)}`}
+        >
+          {remaining <= 0 ? "Time's up" : timerLabel(remaining)}
+        </span>
       )}
-      {isFacilitator && !closed && (
+      {isFacilitator && !closed && !endsAt && (
         <span className="row">
           <input
             type="number"
@@ -77,14 +156,18 @@ export function Timer() {
             aria-label="Timer minutes"
             className="narrow"
           />
-          <button disabled={!online || minutes < 1 || minutes > 30} onClick={() => actions.timerStart(minutes)}>
-            Start
+          <button className="small" disabled={!online || minutes < 1 || minutes > 30} onClick={() => actions.timerStart(minutes)}>
+            Start timer
           </button>
-          <button disabled={!online || !endsAt} onClick={() => actions.timerExtend()}>
+        </span>
+      )}
+      {isFacilitator && !closed && endsAt && (
+        <span className="row">
+          <button className="small" disabled={!online} onClick={() => actions.timerExtend()}>
             +1 min
           </button>
-          <button disabled={!online || !endsAt} onClick={() => actions.timerCancel()}>
-            Cancel
+          <button className="small ghost" disabled={!online} onClick={() => actions.timerCancel()}>
+            Stop
           </button>
         </span>
       )}
@@ -100,13 +183,14 @@ export function Presence() {
       {state.members.map((m) => {
         const tabs = online.get(m.user_id)
         return (
-          <li key={m.user_id} className={tabs ? 'online' : 'offline'} title={tabs ? `${tabs} tab(s) open` : 'offline'}>
+          <li key={m.user_id} className={tabs ? 'online' : 'offline'} title={tabs ? 'Here now' : 'Not here'}>
             <span className="avatar" style={{ background: userColor(m.user_id) }}>
               {m.username.slice(0, 1).toUpperCase()}
             </span>
             {m.username}
             {m.user_id === state.board.facilitator_id && <span className="badge">facilitator</span>}
-            {tabs && tabs > 1 ? <span className="muted small">×{tabs}</span> : null}
+            {tabs && tabs > 1 ? <span className="muted small">{tabs} tabs</span> : null}
+            <span className="visually-hidden">{tabs ? ', here now' : ', not here'}</span>
           </li>
         )
       })}
@@ -165,12 +249,7 @@ export function FacilitatorTools() {
 
   return (
     <div className="tools row">
-      {phase === 'vote' && (
-        <span className="badge strong">
-          {remainingVotes(state.board.vote_budget, state.myVotes)} of {state.board.vote_budget} votes left
-        </span>
-      )}
-      {(phase === 'write' || phase === 'group') && (
+      {(phase === 'write' || phase === 'group') && (isFacilitator || phase === 'group') && (
         <span className="row">
           <label className="muted small" htmlFor="budget">
             Votes each
@@ -187,6 +266,7 @@ export function FacilitatorTools() {
                 onChange={(e) => setBudget(Number(e.target.value))}
               />
               <button
+                className="small"
                 disabled={!online || budget === state.board.vote_budget || budget < 1 || budget > 10}
                 onClick={() => actions.setBudget(budget)}
               >
@@ -201,7 +281,7 @@ export function FacilitatorTools() {
       {isFacilitator && others.length > 0 && phase !== 'closed' && (
         <span className="row">
           <select value={handoff} onChange={(e) => setHandoff(e.target.value)} aria-label="Hand facilitator role to">
-            <option value="">Hand off facilitator to…</option>
+            <option value="">Make someone else facilitator…</option>
             {others.map((m) => (
               <option key={m.user_id} value={m.user_id}>
                 {m.username}
@@ -209,13 +289,14 @@ export function FacilitatorTools() {
             ))}
           </select>
           <button
+            className="small"
             disabled={!online || !handoff}
             onClick={() => {
               actions.setFacilitator(handoff)
               setHandoff('')
             }}
           >
-            Hand off
+            Hand over
           </button>
         </span>
       )}

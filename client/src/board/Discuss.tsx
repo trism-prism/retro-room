@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import type { ActionItem } from '../types'
 import { topLevelItems } from './Columns'
 import { useBoard } from './context'
@@ -14,18 +14,76 @@ export function Discuss() {
       return { it, id, votes: totals[id] ?? 0 }
     })
     .sort((a, b) => b.votes - a.votes) // stable sort keeps creation order for ties
-  const label = (key: string) => state.board.columns.find((c) => c.key === key)?.label ?? key
+  const column = (key: string) => state.board.columns.find((c) => c.key === key)
+  const label = (key: string) => column(key)?.label ?? key
+  const colorOf = (key: string) =>
+    ({ '--col': `var(--col-${column(key)?.color ?? 'blue'})` }) as React.CSSProperties
+  const [focus, setFocus] = useState(false)
+  const [at, setAt] = useState(0)
+  const current = items[Math.min(at, items.length - 1)]
+
+  // Focus view: ←/→ step through items (not while typing).
+  useEffect(() => {
+    if (!focus) return
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null
+      if (t && ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName)) return
+      if (e.key === 'ArrowRight') setAt((i) => Math.min(i + 1, items.length - 1))
+      if (e.key === 'ArrowLeft') setAt((i) => Math.max(i - 1, 0))
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [focus, items.length])
 
   return (
     <div className="discuss">
-      <section className="ranked">
-        <h3>Top items</h3>
+      <section className="ranked" aria-labelledby="top-items">
+        <div className="section-head">
+          <h2 id="top-items" className="h3">
+            Top items
+          </h2>
+          {items.length > 0 && (
+            <button className="small" aria-pressed={focus} onClick={() => setFocus(!focus)}>
+              {focus ? 'Show all' : 'Focus'}
+            </button>
+          )}
+        </div>
         {items.length === 0 && <div className="empty-state">No notes were added in this retro.</div>}
+        {focus && current ? (
+          <div className="card focus" style={colorOf(current.it.kind === 'note' ? current.it.note.column_key : current.it.group.column_key)}>
+            <span className="focus-rank">
+              {Math.min(at, items.length - 1) + 1} of {items.length} · {current.votes} vote{current.votes === 1 ? '' : 's'} ·{' '}
+              {label(current.it.kind === 'note' ? current.it.note.column_key : current.it.group.column_key)}
+            </span>
+            <p className="focus-text" aria-live="polite">
+              {current.it.kind === 'note' ? current.it.note.text : current.it.group.title}
+            </p>
+            {current.it.kind === 'group' && (
+              <ul>
+                {current.it.notes.map((n) => (
+                  <li key={n.id}>{n.text}</li>
+                ))}
+              </ul>
+            )}
+            <div className="focus-nav">
+              <button disabled={at === 0} onClick={() => setAt(at - 1)}>
+                Previous
+              </button>
+              <span className="muted small">
+                <span className="kbd">←</span> <span className="kbd">→</span> to step through
+              </span>
+              <button className="primary" disabled={at >= items.length - 1} onClick={() => setAt(at + 1)}>
+                Next
+              </button>
+            </div>
+          </div>
+        ) : (
         <ol>
           {items.map(({ it, id, votes }) => (
-            <li key={id} className="card ranked-item">
-              <span className="votes" title="Total votes">
+            <li key={id} className="card ranked-item" style={colorOf(it.kind === 'note' ? it.note.column_key : it.group.column_key)}>
+              <span className="votes">
                 {votes}
+                <small>vote{votes === 1 ? '' : 's'}</small>
               </span>
               <div>
                 <small className="muted">{label(it.kind === 'note' ? it.note.column_key : it.group.column_key)}</small>
@@ -45,6 +103,7 @@ export function Discuss() {
             </li>
           ))}
         </ol>
+        )}
       </section>
       <ActionItems />
     </div>
@@ -71,12 +130,13 @@ function ActionRow({ item }: { item: ActionItem }) {
         type="checkbox"
         checked={item.done}
         disabled={!canTick}
-        aria-label="Done"
+        aria-label={`Done: ${item.text}`}
         onChange={(e) => actions.updateAction(item.id, { done: e.target.checked })}
       />
       {editable ? (
         <input
           className="action-text"
+          aria-label="Action item"
           value={text ?? item.text}
           maxLength={280}
           onChange={(e) => setText(e.target.value)}
@@ -92,6 +152,7 @@ function ActionRow({ item }: { item: ActionItem }) {
         </span>
       )}
       <select
+        className="action-owner"
         value={item.owner_id ?? ''}
         disabled={!editable}
         aria-label="Owner"
@@ -126,12 +187,14 @@ function ActionItems() {
   }
 
   return (
-    <section className="actions card">
-      <h3>Action items</h3>
+    <section className="actions card" aria-labelledby="action-items">
+      <h2 id="action-items" className="h3 section-head">
+        Action items
+      </h2>
       {items.length === 0 && (
         <div className="empty-state">
           <span>No action items yet.</span>
-          {state.board.phase === 'discuss' && <span>Add one below for each thing the team will actually do.</span>}
+          {state.board.phase === 'discuss' && <span>Add one for each thing the team will do.</span>}
         </div>
       )}
       <ul>

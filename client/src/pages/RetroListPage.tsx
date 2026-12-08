@@ -31,6 +31,41 @@ function Preview({ columns }: { columns: ColumnDef[] }) {
   )
 }
 
+const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' })
+/** "5 minutes ago", "yesterday": the exact time is in the tooltip. */
+function ago(iso: string): string {
+  const s = (Date.parse(iso) - Date.now()) / 1000
+  const units: [Intl.RelativeTimeFormatUnit, number][] = [['year', 31536000], ['month', 2592000], ['week', 604800], ['day', 86400], ['hour', 3600], ['minute', 60]]
+  for (const [unit, size] of units) if (Math.abs(s) >= size) return rtf.format(Math.round(s / size), unit)
+  return 'just now'
+}
+
+const STEPS: { title: string; text: string; color: string }[] = [
+  { title: 'Write', text: 'Everyone adds notes. Nobody sees anyone else’s yet.', color: 'blue' },
+  { title: 'Group', text: 'Notes are revealed. Drag similar ones together.', color: 'orange' },
+  { title: 'Vote', text: 'Each person spends a few votes on what matters most.', color: 'purple' },
+  { title: 'Discuss', text: 'Talk through the top items and agree on actions.', color: 'green' },
+]
+
+function Onboarding() {
+  return (
+    <section className="onboarding" aria-labelledby="how">
+      <h2 id="how">How a retro works</h2>
+      <ol>
+        {STEPS.map((s, i) => (
+          <li key={s.title} style={{ '--step-color': `var(--col-${s.color})` } as React.CSSProperties}>
+            <strong>
+              {i + 1}. {s.title}
+            </strong>
+            <span className="muted">{s.text}</span>
+          </li>
+        ))}
+      </ol>
+      <p className="muted small">Create one above, then invite your team from the board.</p>
+    </section>
+  )
+}
+
 export function RetroListPage() {
   const navigate = useNavigate()
   const [retros, setRetros] = useState<RetroSummary[] | null>(null)
@@ -98,6 +133,9 @@ export function RetroListPage() {
 
   return (
     <main className="page">
+      <div className="page-head">
+        <h1>Your retros</h1>
+      </div>
       <section className="card">
         <h2>New retro</h2>
         <form className="row" onSubmit={create}>
@@ -108,6 +146,7 @@ export function RetroListPage() {
               pendingId.current = null
             }}
             placeholder="Sprint 42 retro"
+            autoFocus={retros?.length === 0}
             maxLength={120}
             required
             aria-label="Retro title"
@@ -189,8 +228,7 @@ export function RetroListPage() {
         {createError && <p className="error">{createError}</p>}
       </section>
 
-      <section>
-        <h2>Your retros</h2>
+      <section aria-label="Your retros">
         {loadError ? (
           <div className="card">
             <p className="error">{loadError}</p>
@@ -199,7 +237,7 @@ export function RetroListPage() {
         ) : retros === null ? (
           <p className="muted">Loading…</p>
         ) : retros.length === 0 ? (
-          <p className="muted empty">No retros yet. Create one above, or ask a teammate to invite you.</p>
+          <Onboarding />
         ) : (
           <ul className="retro-list">
             {retros.map((r) => (
@@ -209,7 +247,9 @@ export function RetroListPage() {
                   <span className={`badge phase-${r.phase}`}>{PHASE_LABELS[r.phase]}</span>
                   <span className="muted small">
                     {r.member_count} member{r.member_count === 1 ? '' : 's'} · active{' '}
-                    {new Date(r.updated_at).toLocaleString()}
+                    <time dateTime={r.updated_at} title={new Date(r.updated_at).toLocaleString()}>
+                      {ago(r.updated_at)}
+                    </time>
                   </span>
                 </Link>
               </li>

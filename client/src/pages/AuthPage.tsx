@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom'
 import { api, ApiError } from '../api'
 import { useAuth } from '../auth'
+import { Mark } from '../Logo'
 import type { User } from '../types'
 
 export function AuthPage({ mode }: { mode: 'login' | 'signup' }) {
@@ -55,8 +56,14 @@ export function AuthPage({ mode }: { mode: 'login' | 'signup' }) {
 
   return (
     <main className="auth-page">
+      <div>
+      <div className="auth-intro">
+        <Mark />
+        <h1>Retros your team actually finishes</h1>
+        <p className="muted">Write privately, group together, vote, and leave with action items. Live, for everyone on the call.</p>
+      </div>
       <form className="card auth-card" onSubmit={submit}>
-        <h1>{mode === 'signup' ? 'Create an account' : 'Log in'}</h1>
+        <h2>{mode === 'signup' ? 'Create an account' : 'Log in'}</h2>
         {mode === 'signup' ? (
           <>
             {field('username', 'Username', 'text', {
@@ -91,6 +98,7 @@ export function AuthPage({ mode }: { mode: 'login' | 'signup' }) {
           )}
         </p>
       </form>
+      </div>
     </main>
   )
 }

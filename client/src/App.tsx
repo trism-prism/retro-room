@@ -4,6 +4,7 @@ import { useAuth } from './auth'
 import { AuthPage } from './pages/AuthPage'
 import { BoardPage } from './pages/BoardPage'
 import { RetroListPage } from './pages/RetroListPage'
+import { Wordmark } from './Logo'
 import { applyTheme, currentTheme } from './theme'
 
 function RequireAuth({ children }: { children: ReactNode }) {
@@ -26,7 +27,7 @@ function ThemeToggle() {
   const next = theme === 'dark' ? 'light' : 'dark'
   return (
     <button
-      className="link"
+      className="ghost small"
       onClick={() => {
         applyTheme(next)
         setTheme(next)
@@ -42,19 +43,19 @@ function TopBar() {
   const { user, logout } = useAuth()
   return (
     <nav className="topbar">
-      <Link to="/" className="brand">
-        retro-room
+      <Link to="/" className="brand" aria-label="retro-room, your retros">
+        <Wordmark />
       </Link>
       <span className="topbar-user">
         <ThemeToggle />
-      {user && (
-        <span className="topbar-user">
-          <span className="muted">@{user.username}</span>
-          <button className="link" onClick={() => void logout()}>
-            Log out
-          </button>
-        </span>
-      )}
+        {user && (
+          <>
+            <span className="muted handle">@{user.username}</span>
+            <button className="ghost small" onClick={() => void logout()}>
+              Log out
+            </button>
+          </>
+        )}
       </span>
     </nav>
   )

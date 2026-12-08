@@ -2,7 +2,7 @@
 
 **A real-time retrospective board where every concurrency rule is enforced by the database and proven by race tests.** Write privately, reveal, group, dot-vote, discuss, record action items, all live for a team on a call.
 
-![Two browsers side by side: private writing, reveal, drag to group, vote, discuss](docs/media/demo.gif)
+![Two real browsers side by side, the facilitator in the dark theme and a teammate in the light one: private writing, reveal, drag to group, vote, discuss, an action item appearing on both](docs/media/demo.gif)
 
 React 19 + TypeScript + Vite · FastAPI + Python 3.12 · PostgreSQL 16 through asyncpg with raw SQL · plain WebSockets. There are no sync, CRDT, realtime or drag-and-drop libraries: the sync model is the point of the project.
 
@@ -100,6 +100,17 @@ Any number of uvicorn workers serve the same board (`WEB_CONCURRENCY`, 2 under d
 ## Templates and carry-over
 
 A retro's columns are data, chosen when it's created: a built-in template (Went well / To improve / Ideas, Start / Stop / Continue, Mad / Sad / Glad, 4 Ls), one of your own (`GET/POST/DELETE /api/templates`), or columns given inline (1–6 columns, keys `[a-z0-9_]{1,24}`, colors from a fixed palette so contrast holds in both themes). Ops check every `column_key` against the board's columns under the board lock. `POST /api/retros` also takes `carry_from`: the earlier retro's unfinished action items are copied in the same transaction that creates the new one, along with its members (so every owner stays valid), and show a "from <retro>" badge.
+
+## Design and accessibility
+
+The look is paper notes on a desk: a warm charcoal desk in the dark theme (the default) or warm paper in the light one. Notes are cards with a strip of their column's color, and one accent, marker yellow, marks the next action and keyboard focus. The type is Atkinson Hyperlegible Next for reading and Bricolage Grotesque for the wordmark and headings, both self-hosted (bundled from `@fontsource-variable`, no font CDN). Spacing, radius, motion and type are CSS variables in `client/src/styles.css`, with no UI kit. Screenshots of every phase in both themes, plus narrow widths, are in [`docs/media/design/`](docs/media/design/).
+
+- **Contrast is computed, not eyeballed.** Every text and background pair meets WCAG AA in both themes, and column colors are at least 3:1 against the surfaces they sit on. That's why templates choose a palette color by name, never a hex value. axe-core reports no violations on any page in either theme, and Lighthouse accessibility scores 100 on the board page in write, vote and discuss.
+- **Everything you can drag, you can do from the keyboard.** In Group, each note has a Move menu with the same three drops: to a column, into a group, or onto another note. Arrow keys move through the menu and Escape closes it. It's also the way to group on a touch screen.
+- **Remote changes are announced.** A visually hidden `aria-live` region says what other people did: phase changes, new notes, new action items, people joining or leaving, timer starts, facilitator handovers. It's derived by diffing successive states, so the protocol didn't change.
+- **Irreversible means a dialog.** Closing a retro asks first, in a native `<dialog>` (focus trap and Escape built in). Everything else is undoable or a step back away, so it doesn't ask.
+- **Focus for the discussion.** In Discuss, Focus shows one item at a time in large type for screen sharing, stepping with ← and →.
+- **Small things:** the timer is outlined and pulses in its last 30 s (it holds steady under `prefers-reduced-motion`), and says "Time's up" at zero. Votes left are shown as dots. New users see how a retro works instead of an empty list. Columns snap one at a time on narrow screens.
 
 ## WebSocket protocol
 
@@ -278,7 +289,7 @@ Every ID in [`docs/EDGE_CASES.md`](docs/EDGE_CASES.md), with the test that cover
 - **Votes are refunded when their target stops being a top-level item** (a voted note gets grouped, a voted group dissolves). This only happens after stepping back from `vote` to `group`.
 - **Logout closes the sockets of that session**, not other browsers where the same user is logged in.
 - **Server and database clocks are assumed to agree** (they share a host under docker-compose). Snapshots report database time, pongs report server time.
-- No touch drag and drop, export or share links (out of scope per the PRD).
+- No touch drag and drop (on a touch screen, group with the Move menu), and no export or share links (out of scope per the PRD).
 
 ## Code tour
 
@@ -300,4 +311,5 @@ Suggested reading order:
 
 - **websockets**: the test and simulation client. It's already installed as part of `uvicorn[standard]`.
 - **anyio's pytest plugin** for async tests. anyio ships with Starlette, so this adds no package.
+- **@fontsource-variable/atkinson-hyperlegible-next** and **@fontsource-variable/bricolage-grotesque**: the two typefaces, as npm packages so Vite bundles the font files and the app never calls a font CDN (both SIL Open Font License).
 - Client tests use Node's built-in `node --test` with native TypeScript type stripping (Node ≥ 23.6), so there's no test framework dependency.
