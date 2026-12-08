@@ -25,7 +25,7 @@ ADMIN_URL = os.environ.get("TEST_ADMIN_DATABASE_URL", "postgresql://retro:retro@
 TEST_DB = os.environ.get("TEST_DATABASE_NAME", "retro_test")
 TEST_URL = urlunparse(urlparse(ADMIN_URL)._replace(path=f"/{TEST_DB}"))
 
-TABLES = "applied_ops, votes, action_items, notes, groups, board_members, boards, sessions, users"
+TABLES = "presence, board_ops, applied_ops, votes, action_items, notes, groups, board_members, boards, sessions, users"
 
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
@@ -58,12 +58,14 @@ def _free_port() -> int:
 class ServerThread:
     """A real uvicorn server in a background thread. Tests that need a restart stop one and start another."""
 
-    def __init__(self) -> None:
+    def __init__(self, poll: float = 2.0) -> None:
         self.port = _free_port()
         self.base = f"127.0.0.1:{self.port}"
-        app = create_app(Settings(database_url=TEST_URL, allowed_origins=frozenset({ORIGIN})))
+        self.app = create_app(
+            Settings(database_url=TEST_URL, allowed_origins=frozenset({ORIGIN}), fanout_poll_seconds=poll)
+        )
         self.server = uvicorn.Server(
-            uvicorn.Config(app, host="127.0.0.1", port=self.port, log_level="warning", ws_max_size=65536)
+            uvicorn.Config(self.app, host="127.0.0.1", port=self.port, log_level="warning", ws_max_size=65536)
         )
         self.thread = threading.Thread(target=self.server.run, daemon=True)
 
@@ -82,10 +84,24 @@ class ServerThread:
 
 
 @pytest.fixture(scope="session")
-def live_server() -> str:
+def server_a() -> ServerThread:
     asyncio.run(_ensure_test_db())
     srv = ServerThread().start()
-    yield srv.base
+    yield srv
+    srv.stop()
+
+
+@pytest.fixture(scope="session")
+def live_server(server_a: ServerThread) -> str:
+    return server_a.base
+
+
+@pytest.fixture(scope="session")
+def server_b(server_a: ServerThread) -> ServerThread:
+    """A second worker on the same database (EDGE M1-M6). Its safety poll is 30 s, so within a test's timeout
+    anything it delivers must have come through LISTEN/NOTIFY or the listener's reconnect catch-up."""
+    srv = ServerThread(poll=30.0).start()
+    yield srv
     srv.stop()
 
 

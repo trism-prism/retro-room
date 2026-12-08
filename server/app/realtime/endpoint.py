@@ -73,7 +73,7 @@ async def ws_endpoint(ws: WebSocket) -> None:
     finally:
         for t in (reader, writer, killed):
             t.cancel()
-        hub.leave(room, conn)  # EDGE W5: presence updates immediately on disconnect
+        await hub.leave(room, conn)  # EDGE W5: presence updates immediately on disconnect
         with contextlib.suppress(Exception):
             await ws.close(conn.close_code)
 
@@ -137,31 +137,47 @@ async def _handle_op(pool: asyncpg.Pool, hub: Hub, conn: Connection, board_id: U
     op_id: UUID = getattr(frame, "op_id", None) or uuid4()
     ctx = Ctx(board_id=board_id, user_id=conn.user_id, op_id=op_id)
     started = time.perf_counter()
+    # Register before running: the log read that delivers this op may finish before run_op returns here.
+    # Only the first registration counts: a retry of an op still in flight (EDGE C5) must neither steal nor
+    # clear the original socket's confirmation.
+    registered = op_id not in hub.origins
+    if registered:
+        hub.origins[op_id] = conn
+
+    def unregister() -> None:  # nothing was committed, so no delivered frame will claim this op_id
+        if registered:
+            hub.origins.pop(op_id, None)
+
     try:
         result = await run_op(pool, ctx, frame)
     except OpError as exc:
+        unregister()
         err = {"type": "error", "op_id": op_id, "code": exc.code, "detail": exc.detail}
         if exc.current is not None:
             err["current"] = exc.current  # already filtered by presenter for this viewer (EDGE P1)
         conn.enqueue(err)
         return
     except Duplicate as dup:
+        unregister()
         ack: dict = {"type": "ack", "op_id": op_id}
         if dup.current is not None:
             ack["current"] = dup.current
         conn.enqueue(ack)
         return
     except asyncpg.IntegrityConstraintViolationError as exc:
+        unregister()
         # EDGE F2: a constraint the handler didn't pre-check still becomes a readable error, not a closed socket.
         conn.enqueue({"type": "error", "op_id": op_id, "code": "invalid", "detail": _constraint_detail(exc)})
         return
     except Exception:
+        unregister()
         # EDGE W3: the transaction already rolled back; reply and keep the receive loop alive.
         log.exception("op %s failed", getattr(frame, "type", "?"))
         conn.enqueue({"type": "error", "op_id": op_id, "code": "internal", "detail": "Something went wrong"})
         return
-    result.origin = conn
-    hub.publish(result)  # EDGE W4: only after commit
+    # EDGE W4: committed (and logged) before anyone is told. This wake is the local fast path; every other
+    # worker is woken by the NOTIFY that committed with the op (EDGE M2).
+    hub.wake(board_id)
     log.debug("op %s seq=%s in %.1fms", result.kind, result.seq, (time.perf_counter() - started) * 1000)
 
 

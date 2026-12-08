@@ -22,14 +22,14 @@ docker compose up --build
 
 Open **http://localhost:5173**, sign up and create a retro. To be a second person at the same time, open **http://127.0.0.1:5173** in the same browser. It's a different origin, so it has its own cookie jar and therefore its own login. Invite the second user by username or email from the board header.
 
-Services: `db` (Postgres 16, published on host port **5433** so it doesn't clash with a local Postgres), `server` (uvicorn on 8000), `client` (Vite dev server on 5173, which proxies `/api` and `/ws` to the server, so cookies are same-origin and no CORS is needed).
+Services: `db` (Postgres 16, published on host port **5433** so it doesn't clash with a local Postgres), `server` (uvicorn on 8000, two worker processes), `client` (Vite dev server on 5173, which proxies `/api` and `/ws` to the server, so cookies are same-origin and no CORS is needed).
 
 ### Develop and test
 
 ```sh
 pwsh -NoProfile -File scripts/setup.ps1              # server/.venv + client/node_modules (idempotent)
 pwsh -NoProfile -File scripts/check.ps1 -Tier full   # ruff, pytest, client tests, tsc, vite build
-server/.venv/Scripts/python scripts/simulate.py --users 8 --seconds 60 --restart   # bin/python on macOS/Linux
+server/.venv/Scripts/python scripts/simulate.py --users 8 --seconds 60 --restart --workers 2   # bin/python on macOS/Linux
 ```
 
 `check.ps1` starts `docker compose up -d db` itself if needed. CI runs the same script against a `postgres:16` service container (`.github/workflows/check.yml`).
@@ -45,25 +45,31 @@ flowchart LR
   end
   Store <-->|"WS /ws?board=id: ops, snapshots, presence"| Vite["Vite dev server (proxy)"]
   UI -->|"REST /api: auth, retros, invites"| Vite
-  Vite --> API
-  Vite <--> WS
-  subgraph Server["FastAPI, one uvicorn process"]
-    API["REST routes"] --> Ops
-    WS["WS endpoint: Origin, cookie, membership"] --> Ops["run_op: one transaction per op"]
-    Ops -->|"publish after commit"| Room["Room per board: seq-ordered sender task"]
-    Room -->|"render per recipient (present_note)"| Q1["socket queue"]
-    Room --> Q2["socket queue"]
+  Vite --> W1
+  Vite --> W2
+  subgraph W1["uvicorn worker 1"]
+    Ops1["run_op: one transaction per op"] --> Room1["Room per board: seq-ordered sender"]
+    Room1 -->|"render per recipient (present_note)"| Q1["socket queues"]
   end
-  Ops <--> PG[("Postgres 16: boards.seq row lock")]
+  subgraph W2["uvicorn worker 2"]
+    Ops2["run_op"] --> Room2["Room per board"]
+    Room2 --> Q2["socket queues"]
+  end
+  Ops1 -->|"bump seq, write rows + board_ops row + NOTIFY, one transaction"| PG[("Postgres 16")]
+  Ops2 --> PG
+  PG -->|"LISTEN board_ops: doorbell"| Room1
+  PG -->|"LISTEN board_ops"| Room2
+  Room1 -->|"read board_ops WHERE seq > last"| PG
+  Room2 -->|"read board_ops WHERE seq > last"| PG
 ```
 
-One process holds an in-memory `dict[board_id, Room]`. Each room has one sender task, and each socket has a bounded outbound queue with its own writer task.
+Any number of uvicorn workers serve the same board (`WEB_CONCURRENCY`, 2 under docker-compose). Each worker holds a `dict[board_id, Room]` for the boards it has sockets on. Each room has one sender task, and each socket has a bounded outbound queue with its own writer task. No worker delivers from its own in-memory result: every op is committed together with a row in the `board_ops` log and a `NOTIFY`, and every worker, including the one that ran the op, delivers by reading the log in seq order.
 
 ## Sync model
 
 1. **One transaction per op, serialized per board.** Every mutating op starts with `UPDATE boards SET seq = seq + 1, updated_at = now() WHERE id = $1 AND <caller is a member> RETURNING …`. The board row lock serializes all writes to that board, so `seq` is a gap-free, commit-ordered counter (a rolled-back op rolls its increment back too). Any further locks follow one order: **board → groups (id asc) → notes (id asc) → member rows**.
 2. **Rules are checked under that lock.** Phase gates, the facilitator check and the budget are read from the row `RETURNING` gave back, which is the state at the moment this op commits. A vote that arrives 5 ms after `vote → discuss` is rejected whole.
-3. **Persist, then broadcast, in seq order.** Results are published only after commit. The room's sender delivers strictly by `seq`, holding seq 8 until 7 arrives. If a committed seq is never published (its handler died between commit and publish), the sender skips it after 1 s and clients resync.
+3. **Persist, then broadcast, in seq order, from the op log.** Each op writes its changed rows to `board_ops` and queues `NOTIFY board_ops` in its own transaction. Postgres delivers notifications only on commit, and because the board row lock is held until commit, log rows become visible in seq order with no gaps. On every worker, the room's sender treats the notification as a doorbell, then reads `board_ops WHERE seq > last ORDER BY seq` and renders each row per recipient. A lost notification (the listener reconnecting) costs latency, never data: on reconnect every room re-reads the log, and a slow poll is the last resort. A seq that never appears is waited for, then skipped after 1 s so clients resync.
 4. **Per-recipient rendering.** A result holds raw rows, and the sender renders them once per recipient. `present_note(note, viewer, phase)` is the only code that serializes a note. Phase changes broadcast a full per-recipient **snapshot** at their seq, so `write → group` reveals every note in one step.
 5. **Clients apply frames in seq order.** `seq == last + 1` is applied, anything older is dropped, and anything newer is buffered for up to 500 ms before the client sends `resync`. Snapshots are complete state, so they replace rather than queue. Every (re)connect starts from a snapshot, never a replay.
 6. **Optimistic UI, server truth.** The client keeps confirmed state plus a list of pending ops and renders the pending ops on top. A confirmation or rejection (matched by `op_id`) removes the op from the list, which is the whole rollback, with no flicker. After a reconnect, idempotent ops are resent and the rest are dropped.
@@ -115,14 +121,16 @@ Close codes: `1008` no access · `4001` logged out (that session's sockets close
 - **Tombstones.** Deleted notes and dissolved groups stay as rows with `deleted = true`, so a late edit or move gets `gone` and never resurrects anything.
 - **Per-recipient filtering at the edge.** Results hold raw rows, and rendering happens per socket in one place. There is no "public" serialization of a note that could leak during `write`, including group titles (which default to a note's text) and error payloads.
 - **Accept-then-close on auth failure** (see the protocol section), and **logout closes that session's sockets**, the gap the reference implementation left open.
+- **Fan-out through an op log, not through NOTIFY payloads.** A NOTIFY payload is capped at 8 KB and is lost if a listener is disconnected when it fires. Keeping the notification as a bare `board:seq` doorbell and the data in a table makes catch-up after any blip a plain `seq > last` read, and gives every worker exactly the same input to render from. The cost is one extra insert per op and a table that grows with the board's history. The same log is what per-user undo builds on.
+- **Presence in a table with heartbeats.** Sockets of one user can sit on different workers, so tab counts are aggregated in SQL. A worker that dies without cleaning up stops heartbeating, and its rows stop counting after 30 s.
 - **The sender yields between frames.** Delivering a burst synchronously would fill even a fast client's queue. Yielding lets each writer drain, so only consumers that are actually slow overflow (a test caught this).
 
 ## How it was verified
 
-- **Server: 50 pytest cases over real sockets** against a real uvicorn instance and a separate database, so concurrent clients genuinely race on the row locks. A few unit tests drive the room sender directly with fake sockets (ordering, gap skip, slow consumers).
+- **Server: 56 pytest cases over real sockets** against real uvicorn instances and a separate database, so concurrent clients genuinely race on the row locks. The multi-worker tests run a second server whose safety poll is 30 s, so anything it delivers within a test came through LISTEN/NOTIFY or the reconnect catch-up. A few unit tests drive the room sender directly with fake sockets (ordering, gap skip, slow consumers).
 - **Client: 12 `node --test` cases** for the sync store (seq ordering, gap → resync, optimistic confirm and rollback, reconnect), the timer math and the API client. They use Node's built-in runner and type stripping, so no test framework is added.
-- **Mutation checks:** each of the five phase-1 guard tests (W1, C4, C6, P1, C3) fails when its guarding line is removed, and the simulator's leak check fails when the placeholder branch in `present_note` is disabled.
-- **`scripts/simulate.py --users 8 --seconds 60 --restart`**, three consecutive passes. One of them:
+- **Mutation checks:** each of the five phase-1 guard tests (W1, C4, C6, P1, C3) fails when its guarding line is removed, and the simulator's leak check fails when the placeholder branch in `present_note` is disabled. Removing the NOTIFY makes M2 and M6 fail; removing the reconnect catch-up makes M3 fail.
+- **`scripts/simulate.py --users 8 --seconds 60 --restart --workers 2`**: 8 clients spread over two worker processes, one of which is killed and restarted mid-run. Three consecutive passes; one of them:
 
 ```
   .. forcing a server restart during `vote`
@@ -203,10 +211,17 @@ Every ID in [`docs/EDGE_CASES.md`](docs/EDGE_CASES.md), with the test that cover
 | V3 | `test_phases.py::test_v3_strings_are_trimmed_and_blank_is_rejected`, `test_rest.py::test_retro_title_trimmed_and_limited` |
 | V4 | `test_phases.py::test_v4_foreign_and_unknown_ids_are_not_found` |
 | V5 | `test_phases.py::test_v5_budget_and_timer_ranges` |
+| M1 | `test_multiworker.py::test_m1_same_viewer_on_two_workers_gets_identical_frames`; simulate `--workers 2` |
+| M2 | `test_multiworker.py::test_m2_ops_committed_on_a_reach_b_in_order_without_gaps` |
+| M3 | `test_multiworker.py::test_m3_listener_reconnect_catches_up_without_losing_or_reordering` |
+| M4 | `test_multiworker.py::test_m4_presence_spans_workers_and_ignores_dead_workers` |
+| M5 | `test_multiworker.py::test_m5_logout_on_a_closes_that_sessions_sockets_on_b` |
+| M6 | `test_multiworker.py::test_m6_phase_snapshot_on_b_matches_a_and_never_leaks_write_text` |
 
 ## Known limitations
 
-- **Single server process.** Rooms are in memory. Running several workers needs cross-process fan-out (Postgres `LISTEN/NOTIFY` per board), which is phase 3 and not started.
+- **The op log grows with each board's history** (one row per op; a phase change row carries the board's full state). That's fine at ≤500 notes per board, but there's no pruning yet.
+- **A crashed worker's presence lingers for up to 30 s** (until its heartbeat expires). A clean shutdown removes it immediately.
 - **The board row lock is the per-board throughput ceiling.** It's right for 2–8 people; it isn't for hundreds of writers on one board.
 - **No browser-automation test suite.** The UI-only parts of I1 (buttons disabled while a request is in flight), F3 (loading/error states, the status pill) and W5's abandoned-drag rule were verified by hand in two browsers, not by an automated test.
 - **C9 has no dedicated deadlock test.** The lock order is enforced by construction (every write first takes the board row lock), and the simulator exercises it under load.
@@ -223,11 +238,12 @@ Suggested reading order:
 1. `server/app/schema.sql`: the tables and the invariants that live in the database.
 2. `server/app/realtime/ops.py`: `bump_seq` and `run_op` (the only write entry), then `vote_add`, `note_move` and `phase_set`.
 3. `server/app/realtime/presenter.py`: `present_note`, the single visibility decision.
-4. `server/app/realtime/rooms.py`: the seq-ordered sender, the per-socket queues, snapshots under the delivery lock.
-5. `server/app/realtime/endpoint.py`: the handshake, frame validation and error mapping.
-6. `client/src/board/store.ts`: the client half (ordering, gap buffer, pending ops, reconnect).
-7. `client/src/board/actions.ts`: each op's optimistic effect.
-8. `server/tests/` and `scripts/simulate.py`: the evidence.
+4. `server/app/realtime/oplog.py` and `fanout.py`: how a committed op reaches every worker.
+5. `server/app/realtime/rooms.py`: the seq-ordered sender reading the log, the per-socket queues, snapshots under the delivery lock, presence across workers.
+6. `server/app/realtime/endpoint.py`: the handshake, frame validation and error mapping.
+7. `client/src/board/store.ts`: the client half (ordering, gap buffer, pending ops, reconnect).
+8. `client/src/board/actions.ts`: each op's optimistic effect.
+9. `server/tests/` and `scripts/simulate.py`: the evidence.
 
 ## Dependencies beyond the fixed stack
 

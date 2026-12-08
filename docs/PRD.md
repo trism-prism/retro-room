@@ -82,6 +82,8 @@ The browser talks only to the Vite dev server, which proxies `/api` and `/ws` to
 
 Phase 1–2: a **single uvicorn process**, with board rooms held in an in-memory `dict[board_id, Room]`. This limitation is documented, and phase 3 removes it.
 
+Phase 3 (implemented in `feat/v3-oplog-fanout`): any number of uvicorn workers. Every op writes a `board_ops` row and a `NOTIFY` in its own transaction; each worker listens, reads the log in seq order and renders per recipient. Presence lives in a table with heartbeats. See README "Sync model" and EDGE M1–M6.
+
 ### 5.2 Data model (sketch; the implementer finalizes it, keeping the invariants)
 
 - `users(id uuid pk, username citext unique, email citext unique, password_hash, created_at)`

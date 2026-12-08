@@ -63,8 +63,7 @@ class OpResult:
     seq: int
     kind: str
     phase: str  # phase after the op; decides visibility when rendering
-    op_id: UUID | None = None
-    origin: Any = None  # the Connection that sent it (gets op_id back), None for REST
+    op_id: UUID | None = None  # the sender's op_id; only the sender's own sockets get it back
     notes: list[Any] = field(default_factory=list)
     groups: list[Any] = field(default_factory=list)
     board: Any = None
@@ -607,8 +606,12 @@ HANDLERS: dict[str, Handler] = {
 async def run_op(pool: asyncpg.Pool, ctx: Ctx, frame: Any) -> OpResult:
     """One op = one transaction (EDGE F1). Raises OpError or Duplicate after rolling back."""
     handler = HANDLERS[frame.type]
+    from .oplog import append  # oplog imports this module
+
     async with pool.acquire() as conn, conn.transaction():
         board = await bump_seq(conn, ctx.board_id, ctx.user_id)
         if board is None:
             raise OpError("not_found", "Retro not found")
-        return await handler(conn, ctx, board, frame)
+        result = await handler(conn, ctx, board, frame)
+        await append(conn, result, ctx.user_id)  # EDGE M2: logged and notified in the op's own transaction
+        return result

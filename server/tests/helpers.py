@@ -117,13 +117,16 @@ class User:
     async def invite(self, board: str, identifier: str) -> httpx.Response:
         return await self.http.post(f"/api/retros/{board}/invites", json={"identifier": identifier})
 
-    async def ws(self, board: str, *, origin: str | None = ORIGIN, token: str | None = None) -> Sock:
+    async def ws(
+        self, board: str, *, origin: str | None = ORIGIN, token: str | None = None, via: str | None = None
+    ) -> Sock:
+        """Open a board socket, on this user's server or on another worker (`via`, EDGE M1-M6)."""
         headers = {}
         tok = self.token if token is None else token
         if tok:
             headers["Cookie"] = f"rr_session={tok}"
         ws = await connect(
-            f"ws://{self.base}/ws?board={board}",
+            f"ws://{via or self.base}/ws?board={board}",
             origin=origin,  # type: ignore[arg-type]
             additional_headers=headers,
             open_timeout=10,
@@ -133,9 +136,9 @@ class User:
         self.socks.append(sock)
         return sock
 
-    async def joined(self, board: str) -> Sock:
+    async def joined(self, board: str, via: str | None = None) -> Sock:
         """Connect and wait for the initial snapshot."""
-        sock = await self.ws(board)
+        sock = await self.ws(board, via=via)
         await sock.wait_for(lambda f: f["type"] == "snapshot")
         return sock
 

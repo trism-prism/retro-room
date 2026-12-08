@@ -25,7 +25,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         await apply_schema(pool)
         app.state.settings = settings
         app.state.pool = pool
-        app.state.hub = Hub(pool)
+        app.state.hub = Hub(pool, poll=settings.fanout_poll_seconds)
+        app.state.hub.start(settings.database_url)
         try:
             yield
         finally:

@@ -432,12 +432,15 @@ def snapshot_matches_db(snap: dict, view: dict, user_id: str) -> list[str]:
 async def main(args: argparse.Namespace) -> int:
     rng = random.Random(args.seed)
     db_url = await prepare_db(args.admin_db_url, args.db_name)
-    port = args.port or _free_port()
-    server = ServerProcess(db_url, port)
-    await server.start()
-    base = f"127.0.0.1:{port}"
+    ports = [args.port or _free_port()] + [_free_port() for _ in range(args.workers - 1)]
+    servers = [ServerProcess(db_url, p) for p in ports]
+    await asyncio.gather(*(s.start() for s in servers))
+    bases = [f"127.0.0.1:{p}" for p in ports]
     run = uuid.uuid4().hex[:6]
-    clients = [SimClient(base, f"sim{run}_{i}", random.Random(rng.random())) for i in range(args.users)]
+    # Clients are spread over the workers (EDGE M1); they share one board and one database.
+    clients = [
+        SimClient(bases[i % len(bases)], f"sim{run}_{i}", random.Random(rng.random())) for i in range(args.users)
+    ]
     restarted = False
     reveal_seq = None
     try:
@@ -469,10 +472,11 @@ async def main(args: argparse.Namespace) -> int:
             end = time.monotonic() + args.seconds * frac
             while time.monotonic() < end:
                 if restart_at and not restarted and time.monotonic() >= restart_at:
-                    print(f"  .. forcing a server restart during `{phase}`")
-                    server.kill()
+                    victim = servers[-1]  # with several workers, only one crashes; the others keep serving
+                    print(f"  .. forcing a restart of worker {len(servers)} of {len(servers)} during `{phase}`")
+                    victim.kill()
                     await asyncio.sleep(1.0)
-                    await server.start()
+                    await victim.start()
                     restarted = True
                     await asyncio.wait_for(asyncio.gather(*(c.connected.wait() for c in clients)), 30)
                 actors = rng.sample(clients, k=max(1, len(clients) // 2))
@@ -489,7 +493,7 @@ async def main(args: argparse.Namespace) -> int:
 
         results = []
         for c in clients:
-            snap = await fresh_snapshot(base, board, c.token)
+            snap = await fresh_snapshot(c.base, board, c.token)
             issues = []
             if c.state is None or normalize(c.state) != normalize(snap):
                 issues.append("client state != fresh snapshot")
@@ -499,7 +503,8 @@ async def main(args: argparse.Namespace) -> int:
     finally:
         for c in clients:
             await c.stop()
-        server.kill()
+        for srv in servers:
+            srv.kill()
 
     print()
     print(f"{'client':<20}{'sent':>6}{'ok':>6}{'acks':>6}{'errors':>8}{'frames':>8}{'reconn':>8}{'resync':>8}  result")
@@ -515,7 +520,7 @@ async def main(args: argparse.Namespace) -> int:
         codes.update({k[4:]: v for k, v in c.stats.items() if k.startswith("err:")})
     print(f"\nboard seq {view['seq']} · notes {len(view['notes'])} · groups {len(view['groups'])} · "
           f"votes {sum(view['totals'].values())} · action items {len(view['actions'])} · "
-          f"restart {'yes' if restarted else 'no'} · reveal seq {reveal_seq}")
+          f"workers {len(servers)} · restart {'yes' if restarted else 'no'} · reveal seq {reveal_seq}")
     print("rejections by code: " + (", ".join(f"{k}={v}" for k, v in codes.most_common()) or "none"))
     checks = [
         ("client state == fresh snapshot (every client)", all("client state != fresh snapshot" not in i
@@ -577,7 +582,8 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("--users", type=int, default=8)
     p.add_argument("--seconds", type=float, default=60)
-    p.add_argument("--restart", action="store_true", help="kill and restart the server mid-run")
+    p.add_argument("--restart", action="store_true", help="kill and restart a server mid-run")
+    p.add_argument("--workers", type=int, default=1, help="server processes sharing the database (EDGE M1-M6)")
     p.add_argument("--budget", type=int, default=3)
     p.add_argument("--seed", type=int, default=None)
     p.add_argument("--port", type=int, default=0)

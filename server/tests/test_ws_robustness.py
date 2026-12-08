@@ -32,6 +32,26 @@ def _result(board: uuid.UUID, seq: int) -> OpResult:
     return OpResult(board_id=board, seq=seq, kind="test", phase="write")
 
 
+class FakeLog:
+    """In-memory stand-in for the op log: `commit` makes a seq visible, in whatever order the test chooses."""
+
+    def __init__(self) -> None:
+        self.rows: dict[int, OpResult] = {}
+        self.room: Room | None = None
+
+    async def __call__(self, board_id: uuid.UUID, after_seq: int) -> list[OpResult]:
+        return [self.rows[s] for s in sorted(self.rows) if s > after_seq]
+
+    def room_for(self, board: uuid.UUID, next_seq: int) -> Room:
+        self.room = Room(board, next_seq, self)
+        return self.room
+
+    def commit(self, result: OpResult) -> None:
+        self.rows[result.seq] = result
+        assert self.room is not None
+        self.room.wake()  # the NOTIFY
+
+
 async def _start(room: Room, *conns: Connection) -> list[asyncio.Task]:
     room.conns.update(conns)
     return [asyncio.create_task(c.writer()) for c in conns]
@@ -39,13 +59,14 @@ async def _start(room: Room, *conns: Connection) -> list[asyncio.Task]:
 
 async def test_c8_out_of_order_commits_are_delivered_in_seq_order():
     board = uuid.uuid4()
-    room = Room(board, next_seq=7)
+    oplog = FakeLog()
+    room = oplog.room_for(board, next_seq=7)
     ws = FakeWS()
     tasks = await _start(room, _conn(ws))
-    room.publish(_result(board, 8))  # handler for 8 finished first
+    oplog.commit(_result(board, 8))  # 8 became visible first
     await asyncio.sleep(0.05)
     assert ws.sent == []  # 8 is held back until 7 arrives
-    room.publish(_result(board, 7))
+    oplog.commit(_result(board, 7))
     await asyncio.sleep(0.05)
     assert [f["seq"] for f in ws.sent] == [7, 8]
     for t in tasks:
@@ -56,10 +77,11 @@ async def test_c8_out_of_order_commits_are_delivered_in_seq_order():
 async def test_w11_a_seq_that_is_never_published_is_skipped_after_the_gap_timeout(monkeypatch):
     monkeypatch.setattr(rooms, "GAP_TIMEOUT", 0.2)
     board = uuid.uuid4()
-    room = Room(board, next_seq=1)
+    oplog = FakeLog()
+    room = oplog.room_for(board, next_seq=1)
     ws = FakeWS()
     tasks = await _start(room, _conn(ws))
-    room.publish(_result(board, 2))  # seq 1's handler died between commit and publish
+    oplog.commit(_result(board, 2))  # seq 1 never shows up in the log
     await asyncio.sleep(0.1)
     assert ws.sent == []
     await asyncio.sleep(0.4)
@@ -72,13 +94,14 @@ async def test_w11_a_seq_that_is_never_published_is_skipped_after_the_gap_timeou
 async def test_w7_slow_consumer_is_dropped_without_delaying_others(monkeypatch):
     monkeypatch.setattr(rooms, "SEND_TIMEOUT", 0.2)
     board = uuid.uuid4()
-    room = Room(board, next_seq=1)
+    oplog = FakeLog()
+    room = oplog.room_for(board, next_seq=1)
     fast_ws, slow_ws, full_ws = FakeWS(), FakeWS(stall=True), FakeWS(stall=True)
     fast, slow, full = _conn(fast_ws), _conn(slow_ws), _conn(full_ws)
     tasks = await _start(room, fast, slow)
     room.conns.add(full)  # never started: its queue can only fill up
     for seq in range(1, rooms.OUTBOUND_MAX + 11):
-        room.publish(_result(board, seq))
+        oplog.commit(_result(board, seq))
     await asyncio.sleep(0.1)
     assert len(fast_ws.sent) == rooms.OUTBOUND_MAX + 10  # everything, immediately
     assert full.killed.is_set() and full.close_code == rooms.CLOSE_TOO_SLOW  # queue overflow

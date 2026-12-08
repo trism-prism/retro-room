@@ -165,7 +165,9 @@ async def logout(request: Request, response: Response, pool: PoolDep) -> None:
         th = hash_token(token)
         await pool.execute("DELETE FROM sessions WHERE token_hash = $1", th)
         # EDGE W10: sockets opened with this session are closed (4001), so no further ops go through.
+        # Locally right away, and on every other worker via the NOTIFY, which commits with the DELETE (EDGE M5).
         request.app.state.hub.close_session(th)
+        await pool.execute("SELECT pg_notify('session_closed', $1)", th.hex())
     response.delete_cookie(COOKIE_NAME, path="/")
 
 

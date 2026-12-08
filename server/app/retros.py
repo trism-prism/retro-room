@@ -8,6 +8,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, StringConstraints
 
 from .auth import PoolDep, UserDep
+from .realtime import oplog
 from .realtime.ops import OpResult, bump_seq, load_members
 
 router = APIRouter(prefix="/api/retros", tags=["retros"])
@@ -101,9 +102,11 @@ async def invite(retro_id: UUID, body: InviteIn, request: Request, user: UserDep
             if added is None:
                 raise _NoChange  # roll the seq bump back: clients never see an empty op
             members = await load_members(conn, retro_id)
+            result = OpResult(
+                board_id=retro_id, seq=board["seq"], kind="member.add", phase=board["phase"], members=members
+            )
+            await oplog.append(conn, result, user.id)  # EDGE M2: same path as every WS op
     except _NoChange:
         return {"user": {"id": str(invitee["id"]), "username": str(invitee["username"])}, "added": False}
-    request.app.state.hub.publish(
-        OpResult(board_id=retro_id, seq=board["seq"], kind="member.add", phase=board["phase"], members=members)
-    )
+    request.app.state.hub.wake(retro_id)  # local fast path; other workers hear the NOTIFY
     return {"user": {"id": str(invitee["id"]), "username": str(invitee["username"])}, "added": True}

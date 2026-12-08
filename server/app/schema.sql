@@ -100,3 +100,28 @@ CREATE TABLE IF NOT EXISTS action_items (
     FOREIGN KEY (board_id, owner_id) REFERENCES board_members(board_id, user_id)
 );
 CREATE INDEX IF NOT EXISTS action_items_board_idx ON action_items(board_id);
+
+-- Op log (phase 3, EDGE M1-M3). One row per committed seq, written in the op's own transaction, so rows become
+-- visible in seq order with no gaps. Every worker fans out from here, never from an in-process result.
+-- `payload` holds the raw changed rows (codec: realtime/oplog.py); rendering per recipient happens at delivery.
+CREATE TABLE IF NOT EXISTS board_ops (
+    board_id   uuid NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+    seq        bigint NOT NULL,
+    kind       text NOT NULL,
+    user_id    uuid NOT NULL REFERENCES users(id),
+    op_id      uuid,
+    payload    jsonb NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (board_id, seq)
+);
+
+-- Live sockets across all workers (EDGE M4). Rows whose worker stopped heartbeating are ignored, then deleted.
+CREATE TABLE IF NOT EXISTS presence (
+    conn_id      uuid PRIMARY KEY,
+    worker_id    uuid NOT NULL,
+    board_id     uuid NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+    user_id      uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    heartbeat_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS presence_board_idx ON presence(board_id);
+CREATE INDEX IF NOT EXISTS presence_worker_idx ON presence(worker_id);
