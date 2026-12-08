@@ -7,6 +7,7 @@ Every handler runs inside `run_op`, which opens the transaction and takes the bo
 
 from __future__ import annotations
 
+import json
 import uuid
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
@@ -174,6 +175,14 @@ def _require_phase(board: asyncpg.Record, *allowed: str) -> None:
         raise OpError("phase_closed", f"Not allowed in the {board['phase']} phase")
 
 
+def _require_column(board: asyncpg.Record, column_key: str) -> None:
+    """EDGE X1: columns come from the board's template, read from the row locked by bump_seq."""
+    raw = board["columns"]
+    columns = json.loads(raw) if isinstance(raw, str) else raw
+    if column_key not in {c["key"] for c in columns}:
+        raise OpError("invalid", f"This retro has no column '{column_key}'")
+
+
 def _require_facilitator(board: asyncpg.Record, ctx: Ctx) -> None:
     # EDGE P5, C7: read from the row locked by bump_seq, so a handoff that committed first is seen here.
     if board["facilitator_id"] != ctx.user_id:
@@ -202,6 +211,7 @@ async def note_create(conn: asyncpg.Connection, ctx: Ctx, b: asyncpg.Record, f: 
             raise Duplicate({"notes": [present_note(existing, ctx.user_id, b["phase"])]})
         raise OpError("conflict", "Note id already in use")
     _require_phase(b, "write")
+    _require_column(b, f.column_key)
     live = await conn.fetchval("SELECT count(*) FROM notes WHERE board_id = $1 AND NOT deleted", ctx.board_id)
     if live >= MAX_LIVE_NOTES:
         raise OpError("limit", f"A retro can hold at most {MAX_LIVE_NOTES} notes")
@@ -346,6 +356,7 @@ async def note_move(conn: asyncpg.Connection, ctx: Ctx, b: asyncpg.Record, f: p.
         target_group_id = target["id"]
         column_key = target["column_key"]
     else:
+        _require_column(b, f.column_key)
         column_key = f.column_key
 
     moved = await conn.fetchrow(

@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { COLUMNS, type ActionItem } from '../types'
+import type { ActionItem } from '../types'
 import { topLevelItems } from './Columns'
 import { useBoard } from './context'
 import { useRolledBack } from './useRolledBack'
@@ -14,7 +14,7 @@ export function Discuss() {
       return { it, id, votes: totals[id] ?? 0 }
     })
     .sort((a, b) => b.votes - a.votes) // stable sort keeps creation order for ties
-  const label = (key: string) => COLUMNS.find((c) => c.key === key)?.label ?? key
+  const label = (key: string) => state.board.columns.find((c) => c.key === key)?.label ?? key
 
   return (
     <div className="discuss">
@@ -85,6 +85,11 @@ function ActionRow({ item }: { item: ActionItem }) {
         />
       ) : (
         <span className="action-text">{item.text}</span>
+      )}
+      {item.carried_from_title && (
+        <span className="carried" title="Carried over: not done in the earlier retro">
+          from {item.carried_from_title}
+        </span>
       )}
       <select
         value={item.owner_id ?? ''}

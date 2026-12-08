@@ -26,7 +26,7 @@ TEST_DB = os.environ.get("TEST_DATABASE_NAME", "retro_test")
 TEST_URL = urlunparse(urlparse(ADMIN_URL)._replace(path=f"/{TEST_DB}"))
 
 TABLES = (
-    "undo_steps, presence, board_ops, applied_ops, votes, action_items, "
+    "templates, undo_steps, presence, board_ops, applied_ops, votes, action_items, "
     "notes, groups, board_members, boards, sessions, users"
 )
 

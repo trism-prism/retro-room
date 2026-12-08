@@ -1,12 +1,20 @@
 export type Phase = 'write' | 'group' | 'vote' | 'discuss' | 'closed'
-export type ColumnKey = 'went_well' | 'to_improve' | 'ideas'
+/** Column keys come from the board's template (EDGE X1). */
+export type ColumnKey = string
+export type ColumnColor = 'green' | 'orange' | 'purple' | 'blue' | 'red' | 'teal'
+export interface ColumnDef {
+  key: ColumnKey
+  label: string
+  color: ColumnColor
+}
+export interface Template {
+  id: string
+  name: string
+  columns: ColumnDef[]
+  builtin: boolean
+}
 
 export const PHASES: Phase[] = ['write', 'group', 'vote', 'discuss', 'closed']
-export const COLUMNS: { key: ColumnKey; label: string }[] = [
-  { key: 'went_well', label: 'Went well' },
-  { key: 'to_improve', label: 'To improve' },
-  { key: 'ideas', label: 'Ideas' },
-]
 export const PHASE_LABELS: Record<Phase, string> = {
   write: 'Write',
   group: 'Group',
@@ -63,6 +71,7 @@ export interface BoardInfo {
   facilitator_id: string
   vote_budget: number
   timer_ends_at: string | null
+  columns: ColumnDef[]
 }
 
 export interface Member {
@@ -77,6 +86,8 @@ export interface ActionItem {
   done: boolean
   created_by: string
   created_at: string
+  carried_from?: string | null
+  carried_from_title?: string | null
 }
 
 export interface PresenceUser {

@@ -13,9 +13,13 @@
   --warn-text: #ffd978;
   --ok: #4cc38a;
   --drop: rgba(123, 147, 255, 0.16);
-  --col-went_well: #4cc38a;
-  --col-to_improve: #f0a04b;
-  --col-ideas: #a98bff;
+  /* Column palette: templates pick a color name, never a hex value, so contrast holds in both themes. */
+  --col-green: #4cc38a;
+  --col-orange: #f0a04b;
+  --col-purple: #a98bff;
+  --col-blue: #5fa8ff;
+  --col-red: #ff7a7a;
+  --col-teal: #3cc7c0;
   --radius: 8px;
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
   color-scheme: dark;
@@ -40,9 +44,12 @@
   --warn-text: #6b4e00;
   --ok: #2f9e6a;
   --drop: rgba(79, 107, 237, 0.14);
-  --col-went_well: #2f9e6a;
-  --col-to_improve: #d9822b;
-  --col-ideas: #8a5cf6;
+  --col-green: #2f9e6a;
+  --col-orange: #c8741f;
+  --col-purple: #8a5cf6;
+  --col-blue: #2f6fd6;
+  --col-red: #d64545;
+  --col-teal: #158f8a;
   --shadow: 0 1px 2px rgba(16, 24, 40, 0.08);
   color-scheme: light;
 }
@@ -190,10 +197,10 @@ button.icon {
   color: var(--accent);
 }
 .badge.phase-group {
-  color: var(--col-to_improve);
+  color: var(--col-orange);
 }
 .badge.phase-vote {
-  color: var(--col-ideas);
+  color: var(--col-purple);
 }
 .badge.phase-discuss {
   color: var(--ok);
@@ -336,7 +343,7 @@ button.icon {
   font-weight: 700;
 }
 .time.low {
-  color: var(--col-to_improve);
+  color: var(--col-orange);
 }
 .time.up {
   color: var(--danger);
@@ -378,9 +385,11 @@ button.icon {
 
 .columns {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  /* 1-6 columns from the board's template; wide boards scroll sideways instead of squashing cards. */
+  grid-template-columns: repeat(var(--cols, 3), minmax(14rem, 1fr));
   gap: 1rem;
   align-items: start;
+  overflow-x: auto;
 }
 .column {
   background: var(--surface-2);
@@ -390,17 +399,8 @@ button.icon {
   gap: 0.5rem;
   min-height: 12rem;
   align-content: start;
-  border-top: 4px solid var(--border);
+  border-top: 4px solid var(--col, var(--border));
   transition: background 0.1s;
-}
-.column.col-went_well {
-  border-top-color: var(--col-went_well);
-}
-.column.col-to_improve {
-  border-top-color: var(--col-to_improve);
-}
-.column.col-ideas {
-  border-top-color: var(--col-ideas);
 }
 .drop-over {
   background: var(--drop) !important;
@@ -607,7 +607,7 @@ input.group-title:focus {
 }
 .pill.reconnecting::before,
 .pill.connecting::before {
-  background: var(--col-to_improve);
+  background: var(--col-orange);
   animation: pulse 1s ease-in-out infinite;
 }
 .pill.denied::before,
@@ -681,4 +681,35 @@ input.group-title:focus {
 }
 .ranked-item small {
   display: block;
+}
+
+.carried {
+  font-size: 0.72rem;
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 0 0.45rem;
+  white-space: nowrap;
+}
+.template-preview {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+.template-preview span {
+  border-top: 3px solid var(--col);
+  background: var(--surface-2);
+  border-radius: 4px;
+  padding: 0.1rem 0.5rem;
+  font-size: 0.8rem;
+}
+.create-options {
+  display: grid;
+  gap: 0.6rem;
+  margin-top: 0.75rem;
+}
+.create-options label {
+  display: grid;
+  gap: 0.25rem;
+  font-size: 0.85rem;
 }

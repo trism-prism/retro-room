@@ -53,7 +53,7 @@ except ImportError:  # re-run under the server venv, which has all three
 
 ORIGIN = "http://localhost:5173"
 PASSWORD = "simulation-password"
-COLUMNS = ["went_well", "to_improve", "ideas"]
+TEMPLATES = ["builtin:went-well", "builtin:start-stop-continue", "builtin:mad-sad-glad", "builtin:4ls"]
 TEXT_RE = re.compile(r"SIMTXT-([a-z0-9_]+)-")
 
 
@@ -279,6 +279,11 @@ class SimClient:
         self.counter += 1
         return f"SIMTXT-{self.name}-{self.counter} " + self.rng.choice(["ship", "flaky", "docs", "pairing", "ci"])
 
+    def column(self) -> str:
+        """One of the board's own columns, or now and then one it doesn't have (EDGE X1: must be refused)."""
+        keys = [c["key"] for c in self.state["board"]["columns"]] if self.state else ["went_well"]
+        return "no_such_column" if self.rng.random() < 0.03 else self.rng.choice(keys)
+
     # -- behaviour per phase --
     def _top_level(self) -> list[str]:
         if not self.state:
@@ -300,7 +305,7 @@ class SimClient:
             return
         if phase == "write":
             if r < 0.6 or not mine:
-                await self.send("note.create", note_id=str(uuid.uuid4()), column_key=self.rng.choice(COLUMNS),
+                await self.send("note.create", note_id=str(uuid.uuid4()), column_key=self.column(),
                                 text=self.text())
             elif r < 0.85:
                 n = self.rng.choice(mine)
@@ -317,7 +322,7 @@ class SimClient:
                 g = self.rng.choice(list(self.state["groups"].values()))
                 await self.send("note.move", note_id=note["id"], column_key=g["column_key"], group_id=g["id"])
             elif r < 0.9:
-                await self.send("note.move", note_id=note["id"], column_key=self.rng.choice(COLUMNS))
+                await self.send("note.move", note_id=note["id"], column_key=self.column())
             elif self.state["groups"]:
                 g = self.rng.choice(list(self.state["groups"]))
                 await self.send("group.rename", group_id=g, title=f"Theme {self.rng.randint(1, 99)}")
@@ -454,7 +459,9 @@ async def main(args: argparse.Namespace) -> int:
     try:
         await asyncio.gather(*(c.signup() for c in clients))
         fac = clients[0]
-        r = await fac.http.post("/api/retros", json={"id": str(uuid.uuid4()), "title": f"Simulation {run}"},
+        template = rng.choice(TEMPLATES)  # EDGE X1: the board's own columns, whichever template it uses
+        r = await fac.http.post("/api/retros", json={"id": str(uuid.uuid4()), "title": f"Simulation {run}",
+                                                     "template_id": template},
                                 cookies={"rr_session": fac.token})
         board = r.json()["id"]
         for c in clients[1:]:
@@ -528,7 +535,7 @@ async def main(args: argparse.Namespace) -> int:
         codes.update({k[4:]: v for k, v in c.stats.items() if k.startswith("err:")})
     print(f"\nboard seq {view['seq']} · notes {len(view['notes'])} · groups {len(view['groups'])} · "
           f"votes {sum(view['totals'].values())} · action items {len(view['actions'])} · "
-          f"workers {len(servers)} · restart {'yes' if restarted else 'no'} · reveal seq {reveal_seq}")
+          f"template {template.split(':')[1]} · workers {len(servers)} · restart {'yes' if restarted else 'no'} · reveal seq {reveal_seq}")
     print("rejections by code: " + (", ".join(f"{k}={v}" for k, v in codes.most_common()) or "none"))
     checks = [
         ("client state == fresh snapshot (every client)", all("client state != fresh snapshot" not in i

@@ -4,6 +4,7 @@
 broadcasts and error `current` payloads all call it; nothing else serializes a note row.
 """
 
+import json
 from collections.abc import Iterable, Mapping
 from typing import Any
 from uuid import UUID
@@ -57,6 +58,7 @@ def present_board(board: Row) -> dict:
         "facilitator_id": board["facilitator_id"],
         "vote_budget": board["vote_budget"],
         "timer_ends_at": board["timer_ends_at"],
+        "columns": json.loads(cols) if isinstance(cols := board["columns"], str) else cols,  # EDGE X5
     }
 
 
@@ -74,6 +76,8 @@ def present_action(a: Row) -> dict:
         "owner_id": a["owner_id"],
         "done": a["done"],
         "created_by": a["created_by"],
+        "carried_from": a.get("carried_from"),
+        "carried_from_title": a.get("carried_from_title"),
         "created_at": a["created_at"],
     }
 

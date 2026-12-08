@@ -14,4 +14,5 @@
 - [ ] simulate uses a random template and passes. README updated. PR opened, not merged.
 
 ## Waiting on you
-_(Nothing yet.)_
+- Nothing blocking. PR is stacked on v3-2 (base `feat/v3-undo`).
+
