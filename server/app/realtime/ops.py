@@ -128,7 +128,7 @@ async def load_state(conn: asyncpg.Connection, board_id: UUID, *, lock: bool) ->
         ),
         votes=await conn.fetch("SELECT * FROM votes WHERE board_id = $1", board_id),
         action_items=await conn.fetch(
-            "SELECT * FROM action_items WHERE board_id = $1 ORDER BY created_at, id", board_id
+            "SELECT * FROM action_items WHERE board_id = $1 AND NOT deleted ORDER BY created_at, id", board_id
         ),
         server_now=await conn.fetchval("SELECT clock_timestamp()"),
     )
@@ -568,6 +568,8 @@ async def action_update(conn: asyncpg.Connection, ctx: Ctx, b: asyncpg.Record, f
     )
     if cur is None:
         raise OpError("not_found", "Action item not found")
+    if cur["deleted"]:
+        raise OpError("gone", "That action item was removed")
     if "owner_id" in fields:
         await _require_owner_member(conn, ctx, f.owner_id)
     # Text and owner are last-writer-wins (low contention). `done` is an explicit value, so a retried
@@ -605,13 +607,18 @@ HANDLERS: dict[str, Handler] = {
 
 async def run_op(pool: asyncpg.Pool, ctx: Ctx, frame: Any) -> OpResult:
     """One op = one transaction (EDGE F1). Raises OpError or Duplicate after rolling back."""
-    handler = HANDLERS[frame.type]
-    from .oplog import append  # oplog imports this module
+    from . import undo  # both import this module
+    from .oplog import append
 
+    if frame.type in ("undo", "redo"):
+        return await undo.run(pool, ctx, frame)
+    handler = HANDLERS[frame.type]
     async with pool.acquire() as conn, conn.transaction():
         board = await bump_seq(conn, ctx.board_id, ctx.user_id)
         if board is None:
             raise OpError("not_found", "Retro not found")
+        before = await undo.capture(conn, ctx, frame)
         result = await handler(conn, ctx, board, frame)
+        await undo.record(conn, ctx, frame, before, result)  # EDGE U7: also clears this user's redo chain
         await append(conn, result, ctx.user_id)  # EDGE M2: logged and notified in the op's own transaction
         return result

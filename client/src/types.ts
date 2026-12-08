@@ -89,7 +89,7 @@ export interface Changes {
   groups?: (Group | Tombstone)[]
   board?: BoardInfo
   members?: Member[]
-  action_items?: ActionItem[]
+  action_items?: (ActionItem | Tombstone)[]
   my_votes?: Record<string, number>
 }
 
@@ -132,3 +132,10 @@ export type ServerFrame =
   | { type: 'ack'; op_id: string; current?: Changes }
   | { type: 'presence'; users: PresenceUser[] }
   | { type: 'pong'; server_now: string }
+  | ({ type: 'undo_state' } & UndoState)
+
+/** How many of my own steps on this board can be undone / redone (server-reported, EDGE U1-U7). */
+export interface UndoState {
+  undo: number
+  redo: number
+}

@@ -18,4 +18,4 @@ Each user can undo and redo their own content changes. Undo is compare-and-set: 
 - [ ] README protocol table and coverage table updated. PR opened, not merged.
 
 ## Waiting on you
-_(Nothing yet.)_
+- Nothing blocking. PR is stacked on v3-1 (base `feat/v3-oplog-fanout`).

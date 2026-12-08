@@ -70,6 +70,14 @@ function moveApply(noteId: string, target: DropTarget, newGroupId: string) {
 
 export function makeActions(store: BoardStore) {
   return {
+    // No optimistic effect: the server decides whether the step still applies (compare-and-set, EDGE U1)
+    // and the result arrives as an ordinary op frame.
+    undo() {
+      return store.send('undo', {})
+    },
+    redo() {
+      return store.send('redo', {})
+    },
     createNote(column: ColumnKey, text: string, authorId: string) {
       const id = uuid()
       return store.send('note.create', { note_id: id, column_key: column, text }, (s) => ({
