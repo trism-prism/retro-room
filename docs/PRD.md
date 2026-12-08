@@ -28,7 +28,7 @@ The interesting problems here go beyond last-writer-wins: **invariants that must
 - **Member:** any user invited to a retro. Can write, group, vote, add action items within the rules of the current phase.
 - **Facilitator:** exactly one member per retro (initially the creator). A member in every way, plus: advances or rewinds phases, controls the timer, sets the vote budget before voting starts, and can hand the facilitator role to another member.
 
-No other roles. No share-by-link. No anonymous access.
+No other roles. No share-by-link. No anonymous access. (The phase 3 demo sandbox gives each visitor a real, throwaway account with its own session, so every request is still authenticated.)
 
 ## 4. Features
 
@@ -61,7 +61,7 @@ No other roles. No share-by-link. No anonymous access.
 - Horizontal scale: several uvicorn workers. Fan-out via Postgres `LISTEN/NOTIFY` on a per-board channel carrying `(board_id, seq)`. Each worker re-reads and filters per recipient locally.
 - Per-user undo/redo with server-side op logs (inverse ops through the normal path).
 - Retro templates (custom columns), carrying over unfinished action items from the previous retro.
-- Deployed demo (Fly.io or Railway, deployed by the owner only) with seeded demo accounts.
+- Deployed demo (Fly.io or Railway, deployed by the owner only) with seeded demo accounts. Extended 2026-12-08: "Try the demo" gives each visitor a private sandbox with simulated teammates (`docs/tasks/v3-7-demo-sandbox.md`).
 - A load-test write-up: ops/s per board before p99 latency degrades, and where the board row lock becomes the ceiling.
 
 ### 4.4 Out of scope (all phases unless phase 3 says otherwise)

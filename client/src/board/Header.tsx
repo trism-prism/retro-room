@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { api, ApiError } from '../api'
+import { useAuth } from '../auth'
 import { PHASE_LABELS, PHASES, type Phase } from '../types'
 import { remainingVotes } from './Columns'
 import { useBoard, userColor } from './context'
@@ -200,6 +201,7 @@ export function Presence() {
 
 export function Invite() {
   const { state } = useBoard()
+  const { user } = useAuth()
   const [identifier, setIdentifier] = useState('')
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
@@ -224,6 +226,7 @@ export function Invite() {
     }
   }
 
+  if (user?.guest) return null // demo retros are closed: the server refuses invites from guests (EDGE D3)
   return (
     <form className="invite row" onSubmit={submit}>
       <input
@@ -241,6 +244,7 @@ export function Invite() {
 
 export function FacilitatorTools() {
   const { state, actions, isFacilitator, online, me } = useBoard()
+  const { user } = useAuth()
   const [budget, setBudget] = useState(state.board.vote_budget)
   const [handoff, setHandoff] = useState('')
   useEffect(() => setBudget(state.board.vote_budget), [state.board.vote_budget])
@@ -278,7 +282,8 @@ export function FacilitatorTools() {
           )}
         </span>
       )}
-      {isFacilitator && others.length > 0 && phase !== 'closed' && (
+      {/* A demo guest's teammates are simulated and never advance the phase, so handing off would strand them. */}
+      {isFacilitator && others.length > 0 && phase !== 'closed' && !user?.guest && (
         <span className="row">
           <select value={handoff} onChange={(e) => setHandoff(e.target.value)} aria-label="Hand facilitator role to">
             <option value="">Make someone else facilitator…</option>

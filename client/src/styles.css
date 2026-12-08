@@ -1338,3 +1338,28 @@ dialog.confirm .row {
   font-size: var(--text-sm);
   padding: 0.2rem 0.45rem;
 }
+
+/* demo: the call to action on the login page, and the banner guests see everywhere */
+.demo-cta {
+  display: grid;
+  justify-items: center;
+  gap: var(--s-2);
+  margin-top: var(--s-4);
+  max-width: 26rem;
+}
+.demo-cta button {
+  font-size: var(--text-lg);
+  padding: 0.6rem 1.4rem;
+}
+.sandbox-banner {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: baseline;
+  gap: var(--s-1) var(--s-4);
+  padding: var(--s-2) var(--s-4);
+  background: var(--accent-soft);
+  border-bottom: 1px solid var(--border);
+  font-size: var(--text-sm);
+  text-align: center;
+}

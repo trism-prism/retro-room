@@ -62,6 +62,7 @@ async def ws_endpoint(ws: WebSocket) -> None:
         await ws.close(CLOSE_POLICY)
         return
     conn.enqueue({"type": "undo_state", **await undo.depth(ws.app.state.pool, board_id, user.id)})
+    ws.app.state.demo.on_join(board_id, user)  # a demo guest's live retro: start the simulated teammates
     reader = asyncio.create_task(_receive_loop(ws, conn, room, board_id))
     writer = asyncio.create_task(conn.writer())
     killed = asyncio.create_task(conn.killed.wait())

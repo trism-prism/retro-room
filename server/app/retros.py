@@ -68,25 +68,37 @@ async def list_retros(user: UserDep, pool: PoolDep) -> list[dict]:
 @router.post("", status_code=201)
 async def create_retro(body: RetroIn, user: UserDep, pool: PoolDep) -> dict:
     columns = body.columns or await templates.resolve(pool, user.id, body.template_id or templates.DEFAULT_TEMPLATE)
-    carried = 0
     async with pool.acquire() as conn, conn.transaction():
-        inserted = await conn.fetchval(
-            """INSERT INTO boards (id, title, facilitator_id, created_by, columns) VALUES ($1, $2, $3, $3, $4::jsonb)
-               ON CONFLICT (id) DO NOTHING RETURNING id""",
-            body.id,
-            body.title,
-            user.id,
-            templates.columns_json(columns),
-        )
-        if inserted is not None:
-            await conn.execute("INSERT INTO board_members (board_id, user_id) VALUES ($1, $2)", body.id, user.id)
-            if body.carry_from is not None:
-                carried = await _carry_over(conn, body.carry_from, body.id, user.id)
+        carried = await insert_board(conn, body.id, body.title, user.id, columns, body.carry_from)
         row = await conn.fetchrow(_LIST_SQL + " WHERE b.id = $2", user.id, body.id)
     if row is None:
         # The id exists but belongs to someone else's board: don't reveal anything about it.
         raise HTTPException(409, "Retro id already in use")
     return {**_retro_json(row), "carried": carried}
+
+
+async def insert_board(
+    conn: asyncpg.Connection,
+    board_id: UUID,
+    title: str,
+    user_id: UUID,
+    columns: list[templates.Column],
+    carry_from: UUID | None = None,
+) -> int:
+    """Create a retro with its creator as facilitator, inside the caller's transaction. Returns how many action
+    items were carried over. A retried create (same id) is a no-op (EDGE I2)."""
+    inserted = await conn.fetchval(
+        """INSERT INTO boards (id, title, facilitator_id, created_by, columns) VALUES ($1, $2, $3, $3, $4::jsonb)
+           ON CONFLICT (id) DO NOTHING RETURNING id""",
+        board_id,
+        title,
+        user_id,
+        templates.columns_json(columns),
+    )
+    if inserted is None:
+        return 0
+    await conn.execute("INSERT INTO board_members (board_id, user_id) VALUES ($1, $2)", board_id, user_id)
+    return await _carry_over(conn, carry_from, board_id, user_id) if carry_from is not None else 0
 
 
 async def _carry_over(conn: asyncpg.Connection, source_id: UUID, board_id: UUID, user_id: UUID) -> int:
@@ -137,21 +149,39 @@ class _NoChange(Exception):
 
 @router.post("/{retro_id}/invites")
 async def invite(retro_id: UUID, body: InviteIn, request: Request, user: UserDep, pool: PoolDep) -> dict:
-    invitee = await pool.fetchrow("SELECT id, username FROM users WHERE username = $1 OR email = $1", body.identifier)
+    if user.guest:
+        # EDGE D3: a sandbox stays closed. Guests can't pull real accounts into their boards, which is also what
+        # lets the cleanup delete a sandbox's boards without touching anyone else's.
+        raise HTTPException(403, "Demo accounts can't invite people. Sign up to invite your team.")
+    # Sandbox accounts (guests and their simulated teammates) can't be invited either (EDGE D3).
+    invitee = await pool.fetchrow(
+        "SELECT id, username FROM users WHERE (username = $1 OR email = $1) AND expires_at IS NULL", body.identifier
+    )
+    if not await add_member(pool, retro_id, user.id, invitee["id"] if invitee else None, body.identifier):
+        return {"user": {"id": str(invitee["id"]), "username": str(invitee["username"])}, "added": False}
+    request.app.state.hub.wake(retro_id)  # local fast path; other workers hear the NOTIFY
+    assert invitee is not None
+    return {"user": {"id": str(invitee["id"]), "username": str(invitee["username"])}, "added": True}
+
+
+async def add_member(
+    pool: asyncpg.Pool, retro_id: UUID, by_user: UUID, invitee_id: UUID | None, identifier: str = ""
+) -> bool:
+    """Add a member as a logged op. Returns False if they already were one. 404 if the retro or user isn't found."""
     try:
         async with pool.acquire() as conn, conn.transaction():
             # Membership changes are board state, so they go through the board seq like every WS op.
-            board = await bump_seq(conn, retro_id, user.id)
+            board = await bump_seq(conn, retro_id, by_user)
             if board is None:
                 raise HTTPException(404, "Retro not found")
-            if invitee is None:
-                raise HTTPException(404, f"No user called '{body.identifier}'")
+            if invitee_id is None:
+                raise HTTPException(404, f"No user called '{identifier}'")
             # EDGE C10: the PK absorbs a concurrent duplicate; inviting a member or yourself is a no-op 200.
             added = await conn.fetchval(
                 """INSERT INTO board_members (board_id, user_id) VALUES ($1, $2)
                    ON CONFLICT DO NOTHING RETURNING user_id""",
                 retro_id,
-                invitee["id"],
+                invitee_id,
             )
             if added is None:
                 raise _NoChange  # roll the seq bump back: clients never see an empty op
@@ -159,8 +189,7 @@ async def invite(retro_id: UUID, body: InviteIn, request: Request, user: UserDep
             result = OpResult(
                 board_id=retro_id, seq=board["seq"], kind="member.add", phase=board["phase"], members=members
             )
-            await oplog.append(conn, result, user.id)  # EDGE M2: same path as every WS op
+            await oplog.append(conn, result, by_user)  # EDGE M2: same path as every WS op
     except _NoChange:
-        return {"user": {"id": str(invitee["id"]), "username": str(invitee["username"])}, "added": False}
-    request.app.state.hub.wake(retro_id)  # local fast path; other workers hear the NOTIFY
-    return {"user": {"id": str(invitee["id"]), "username": str(invitee["username"])}, "added": True}
+        return False
+    return True
