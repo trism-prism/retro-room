@@ -48,7 +48,8 @@ CREATE INDEX IF NOT EXISTS board_members_user_idx ON board_members(user_id);
 CREATE TABLE IF NOT EXISTS groups (
     id         uuid PRIMARY KEY,
     board_id   uuid NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
-    column_key text NOT NULL CHECK (column_key IN ('went_well', 'to_improve', 'ideas')),
+    -- Must be one of the board's columns (checked in ops under the board lock, EDGE X1); format only here.
+    column_key text NOT NULL CONSTRAINT groups_column_key_format CHECK (column_key ~ '^[a-z0-9_]{1,24}$'),
     title      text NOT NULL CHECK (char_length(title) BETWEEN 1 AND 120),
     deleted    boolean NOT NULL DEFAULT false,
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
@@ -58,7 +59,7 @@ CREATE TABLE IF NOT EXISTS groups (
 CREATE TABLE IF NOT EXISTS notes (
     id         uuid PRIMARY KEY,  -- client-generated (EDGE C1, I2)
     board_id   uuid NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
-    column_key text NOT NULL CHECK (column_key IN ('went_well', 'to_improve', 'ideas')),
+    column_key text NOT NULL CONSTRAINT notes_column_key_format CHECK (column_key ~ '^[a-z0-9_]{1,24}$'),
     author_id  uuid NOT NULL REFERENCES users(id),
     text       text NOT NULL CHECK (char_length(text) BETWEEN 1 AND 280),
     group_id   uuid,
@@ -142,3 +143,36 @@ CREATE TABLE IF NOT EXISTS undo_steps (
     FOREIGN KEY (board_id, user_id) REFERENCES board_members(board_id, user_id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS undo_steps_member_idx ON undo_steps(board_id, user_id, id);
+
+-- Templates (phase 3, EDGE X1-X5). A board's columns are data, fixed when it is created. Boards from before
+-- templates get the original three (EDGE X5). Colors are names from a fixed palette, so contrast holds.
+ALTER TABLE boards ADD COLUMN IF NOT EXISTS columns jsonb NOT NULL DEFAULT
+    '[{"key": "went_well", "label": "Went well", "color": "green"},
+      {"key": "to_improve", "label": "To improve", "color": "orange"},
+      {"key": "ideas", "label": "Ideas", "color": "purple"}]'::jsonb;
+
+-- Databases created before templates still carry the fixed three-column CHECKs: swap them for the format check.
+ALTER TABLE notes DROP CONSTRAINT IF EXISTS notes_column_key_check;
+ALTER TABLE groups DROP CONSTRAINT IF EXISTS groups_column_key_check;
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'notes_column_key_format') THEN
+        ALTER TABLE notes ADD CONSTRAINT notes_column_key_format CHECK (column_key ~ '^[a-z0-9_]{1,24}$');
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'groups_column_key_format') THEN
+        ALTER TABLE groups ADD CONSTRAINT groups_column_key_format CHECK (column_key ~ '^[a-z0-9_]{1,24}$');
+    END IF;
+END $$;
+
+CREATE TABLE IF NOT EXISTS templates (
+    id         uuid PRIMARY KEY,  -- client-generated (EDGE I2)
+    owner_id   uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name       text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 60),
+    columns    jsonb NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS templates_owner_idx ON templates(owner_id);
+
+-- Carry-over: unfinished action items copied from an earlier retro remember where they came from.
+ALTER TABLE action_items ADD COLUMN IF NOT EXISTS carried_from uuid REFERENCES boards(id) ON DELETE SET NULL;
+ALTER TABLE action_items ADD COLUMN IF NOT EXISTS carried_from_title text;

@@ -75,6 +75,10 @@ Any number of uvicorn workers serve the same board (`WEB_CONCURRENCY`, 2 under d
 6. **Optimistic UI, server truth.** The client keeps confirmed state plus a list of pending ops and renders the pending ops on top. A confirmation or rejection (matched by `op_id`) removes the op from the list, which is the whole rollback, with no flicker. After a reconnect, idempotent ops are resent and the rest are dropped.
 7. **Offline means read-only.** "Reconnecting…" banner and status pill, exponential backoff with jitter capped at 10 s, and all editing disabled until the next snapshot.
 
+## Templates and carry-over
+
+A retro's columns are data, chosen when it's created: a built-in template (Went well / To improve / Ideas, Start / Stop / Continue, Mad / Sad / Glad, 4 Ls), one of your own (`GET/POST/DELETE /api/templates`), or columns given inline (1–6 columns, keys `[a-z0-9_]{1,24}`, colors from a fixed palette so contrast holds in both themes). Ops check every `column_key` against the board's columns under the board lock. `POST /api/retros` also takes `carry_from`: the earlier retro's unfinished action items are copied in the same transaction that creates the new one, along with its members (so every owner stays valid), and show a "from <retro>" badge.
+
 ## WebSocket protocol
 
 Handshake: `GET /ws?board=<uuid>` with the session cookie. The Origin allow-list, the session and membership are all checked before anything is sent. Failure is **accept, then close with 1008**, so the browser can tell "no access" apart from a network error and stop retrying. Frames are JSON, at most 16 KB, validated as a Pydantic discriminated union on `type` (strict types, no extra fields, no NaN/Infinity). Every mutating op carries a client `op_id` (UUID).
@@ -83,7 +87,7 @@ Handshake: `GET /ws?board=<uuid>` with the session cookie. The Origin allow-list
 
 | type | fields | phase | who |
 |---|---|---|---|
-| `note.create` | `note_id`, `column_key`, `text` (1–280) | write | anyone |
+| `note.create` | `note_id`, `column_key` (one of the board's columns), `text` (1–280) | write | anyone |
 | `note.edit` | `note_id`, `text`, `expected_version` | write | author |
 | `note.delete` | `note_id` | write | author or facilitator |
 | `note.move` | `note_id`, `column_key`, `group_id?`, `onto_note_id?`, `new_group_id?` | group | anyone |
@@ -125,15 +129,17 @@ Close codes: `1008` no access · `4001` logged out (that session's sockets close
 - **Accept-then-close on auth failure** (see the protocol section), and **logout closes that session's sockets**, the gap the reference implementation left open.
 - **Fan-out through an op log, not through NOTIFY payloads.** A NOTIFY payload is capped at 8 KB and is lost if a listener is disconnected when it fires. Keeping the notification as a bare `board:seq` doorbell and the data in a table makes catch-up after any blip a plain `seq > last` read, and gives every worker exactly the same input to render from. The cost is one extra insert per op and a table that grows with the board's history. The same log is what per-user undo builds on.
 - **Undo is compare-and-set, and runs as a normal op.** Each undoable op records an `undo` and a `redo` spec: the inverse op plus a precondition on what the entity must still look like (the note's text, its place, the group's title, the action item's fields). Preconditions compare values, not version numbers, because undo and redo bump versions themselves. If anyone else changed the entity since, the undo is refused and that step is dropped, so it can never overwrite a teammate's later change. When it does apply, it goes through the same handlers, so phase gates, the vote budget and tombstones still hold. Facilitator controls aren't undoable: going back a phase is already its own op.
+- **Columns as data, validated in the op, not in a CHECK.** Which keys are valid depends on the board, so the database only enforces the key format and the op checks membership against the locked board row. Columns are fixed at creation: renaming or removing a column under existing notes would need its own concurrency rules, and nobody asked for it.
+- **Carry-over reads the old retro under `FOR SHARE`.** Every op on that retro holds its board row `FOR UPDATE` until commit, so the copy waits for in-flight ops and sees one consistent seq. Without it, a "done" tick committing mid-copy could be half-seen.
 - **Presence in a table with heartbeats.** Sockets of one user can sit on different workers, so tab counts are aggregated in SQL. A worker that dies without cleaning up stops heartbeating, and its rows stop counting after 30 s.
 - **The sender yields between frames.** Delivering a burst synchronously would fill even a fast client's queue. Yielding lets each writer drain, so only consumers that are actually slow overflow (a test caught this).
 
 ## How it was verified
 
-- **Server: 64 pytest cases over real sockets** against real uvicorn instances and a separate database, so concurrent clients genuinely race on the row locks. The multi-worker tests run a second server whose safety poll is 30 s, so anything it delivers within a test came through LISTEN/NOTIFY or the reconnect catch-up. A few unit tests drive the room sender directly with fake sockets (ordering, gap skip, slow consumers).
+- **Server: 69 pytest cases over real sockets** against real uvicorn instances and a separate database, so concurrent clients genuinely race on the row locks. The multi-worker tests run a second server whose safety poll is 30 s, so anything it delivers within a test came through LISTEN/NOTIFY or the reconnect catch-up. A few unit tests drive the room sender directly with fake sockets (ordering, gap skip, slow consumers).
 - **Client: 13 `node --test` cases** for the sync store (seq ordering, gap → resync, optimistic confirm and rollback, reconnect), the timer math and the API client. They use Node's built-in runner and type stripping, so no test framework is added.
-- **Mutation checks:** each of the five phase-1 guard tests (W1, C4, C6, P1, C3) fails when its guarding line is removed, and the simulator's leak check fails when the placeholder branch in `present_note` is disabled. Removing the NOTIFY makes M2 and M6 fail; removing the reconnect catch-up makes M3 fail; removing the undo precondition makes U1 fail.
-- **`scripts/simulate.py --users 8 --seconds 60 --restart --workers 2`**: 8 clients spread over two worker processes, one of which is killed and restarted mid-run, with undo and redo mixed into every phase. Three consecutive passes; one of them:
+- **Mutation checks:** each of the five phase-1 guard tests (W1, C4, C6, P1, C3) fails when its guarding line is removed, and the simulator's leak check fails when the placeholder branch in `present_note` is disabled. Removing the NOTIFY makes M2 and M6 fail; removing the reconnect catch-up makes M3 fail; removing the undo precondition makes U1 fail; removing the column check makes X1 fail.
+- **`scripts/simulate.py --users 8 --seconds 60 --restart --workers 2`**: 8 clients spread over two worker processes, one of which is killed and restarted mid-run, with undo and redo mixed into every phase and a random template. Three consecutive passes; one of them:
 
 ```
   .. forcing a restart of worker 2 of 2 during `vote`
@@ -227,10 +233,17 @@ Every ID in [`docs/EDGE_CASES.md`](docs/EDGE_CASES.md), with the test that cover
 | U5 | `test_undo.py::test_u5_undo_of_a_move_whose_group_dissolved_is_target_gone` |
 | U6 | `test_undo.py::test_u6_vote_undo_and_redo_go_through_the_budget`; simulate check 3 with undo traffic |
 | U7 | `test_undo.py::test_u7_a_new_op_clears_redo_and_facilitator_controls_are_not_undoable` |
+| X1 | `test_templates.py::test_x1_ops_only_accept_the_boards_own_columns`; simulate sends a bad column now and then |
+| X2 | `test_templates.py::test_x2_carry_over_copies_unfinished_items_and_members_atomically` |
+| X3 | `test_templates.py::test_x3_carry_from_a_retro_you_are_not_in_is_404_and_creates_nothing` |
+| X4 | `test_templates.py::test_x4_template_validation` |
+| X5 | `test_templates.py::test_x5_boards_from_before_templates_get_the_default_columns` |
 
 ## Known limitations
 
 - **The op log grows with each board's history** (one row per op; a phase change row carries the board's full state). That's fine at ≤500 notes per board, but there's no pruning yet.
+- **Columns are fixed once a retro exists.** There's no adding, renaming or removing columns on a live board.
+- **Carry-over brings every member of the earlier retro along**, since action-item owners must be members. Remove people by not carrying over, for now: there's no "remove member".
 - **Undo availability is per worker.** The undo/redo counts are pushed to your tabs on the same worker; a tab on another worker catches up on its next op or reconnect. The undo itself works from any tab.
 - **A crashed worker's presence lingers for up to 30 s** (until its heartbeat expires). A clean shutdown removes it immediately.
 - **The board row lock is the per-board throughput ceiling.** It's right for 2–8 people; it isn't for hundreds of writers on one board.

@@ -5,8 +5,9 @@ from uuid import UUID
 
 import asyncpg
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, StringConstraints
+from pydantic import BaseModel, ConfigDict, StringConstraints, field_validator, model_validator
 
+from . import templates
 from .auth import PoolDep, UserDep
 from .realtime import oplog
 from .realtime.ops import OpResult, bump_seq, load_members
@@ -18,6 +19,20 @@ class RetroIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     id: UUID  # client-generated so a retried create can't duplicate (EDGE I2)
     title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+    template_id: str | None = None  # a built-in key or one of your templates (EDGE X4)
+    columns: templates.Columns | None = None  # or columns given inline
+    carry_from: UUID | None = None  # copy this retro's unfinished action items (EDGE X2, X3)
+
+    @field_validator("columns")
+    @classmethod
+    def _unique(cls, v: list[templates.Column] | None) -> list[templates.Column] | None:
+        return v if v is None else templates.check_unique_keys(v)
+
+    @model_validator(mode="after")
+    def _one_source(self) -> "RetroIn":
+        if self.template_id is not None and self.columns is not None:
+            raise ValueError("give template_id or columns, not both")
+        return self
 
 
 class InviteIn(BaseModel):
@@ -52,21 +67,60 @@ async def list_retros(user: UserDep, pool: PoolDep) -> list[dict]:
 
 @router.post("", status_code=201)
 async def create_retro(body: RetroIn, user: UserDep, pool: PoolDep) -> dict:
+    columns = body.columns or await templates.resolve(pool, user.id, body.template_id or templates.DEFAULT_TEMPLATE)
+    carried = 0
     async with pool.acquire() as conn, conn.transaction():
         inserted = await conn.fetchval(
-            """INSERT INTO boards (id, title, facilitator_id, created_by) VALUES ($1, $2, $3, $3)
+            """INSERT INTO boards (id, title, facilitator_id, created_by, columns) VALUES ($1, $2, $3, $3, $4::jsonb)
                ON CONFLICT (id) DO NOTHING RETURNING id""",
             body.id,
             body.title,
             user.id,
+            templates.columns_json(columns),
         )
         if inserted is not None:
             await conn.execute("INSERT INTO board_members (board_id, user_id) VALUES ($1, $2)", body.id, user.id)
+            if body.carry_from is not None:
+                carried = await _carry_over(conn, body.carry_from, body.id, user.id)
         row = await conn.fetchrow(_LIST_SQL + " WHERE b.id = $2", user.id, body.id)
     if row is None:
         # The id exists but belongs to someone else's board: don't reveal anything about it.
         raise HTTPException(409, "Retro id already in use")
-    return _retro_json(row)
+    return {**_retro_json(row), "carried": carried}
+
+
+async def _carry_over(conn: asyncpg.Connection, source_id: UUID, board_id: UUID, user_id: UUID) -> int:
+    """Copy the source retro's unfinished action items, in the transaction that creates the new retro.
+
+    FOR SHARE on the source board row waits for any op in flight there (every op holds it FOR UPDATE), so the
+    copy sees the source at one seq and can't tear (EDGE X2). Its members come along, so every owner is still
+    a member of the new board (the action_items owner FK requires it).
+    """
+    source = await conn.fetchrow(
+        """SELECT b.id, b.title FROM boards b
+           WHERE b.id = $1 AND EXISTS (SELECT 1 FROM board_members m WHERE m.board_id = b.id AND m.user_id = $2)
+           FOR SHARE OF b""",
+        source_id,
+        user_id,
+    )
+    if source is None:
+        raise HTTPException(404, "Retro to carry over from not found")  # EDGE X3: rolls back the new retro too
+    await conn.execute(
+        """INSERT INTO board_members (board_id, user_id)
+           SELECT $1, user_id FROM board_members WHERE board_id = $2 ORDER BY user_id ON CONFLICT DO NOTHING""",
+        board_id,
+        source_id,
+    )
+    copied = await conn.fetch(
+        """INSERT INTO action_items (id, board_id, text, owner_id, created_by, carried_from, carried_from_title)
+           SELECT gen_random_uuid(), $1, text, owner_id, created_by, board_id, $3 FROM action_items
+           WHERE board_id = $2 AND NOT done AND NOT deleted ORDER BY created_at, id
+           RETURNING id""",
+        board_id,
+        source_id,
+        source["title"],
+    )
+    return len(copied)
 
 
 @router.get("/{retro_id}")

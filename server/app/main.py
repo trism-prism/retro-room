@@ -6,7 +6,7 @@ import asyncpg
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from . import auth, retros
+from . import auth, retros, templates
 from .config import Settings, load_settings
 from .db import apply_schema, create_pool, wait_for_db
 from .realtime import endpoint
@@ -36,6 +36,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(title="retro-room", lifespan=lifespan)
     app.include_router(auth.router)
     app.include_router(retros.router)
+    app.include_router(templates.router)
     app.include_router(endpoint.router)
 
     # EDGE F2: constraint errors the handlers didn't anticipate become readable 4xx, never a raw 500.

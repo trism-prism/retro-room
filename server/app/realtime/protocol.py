@@ -11,7 +11,8 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapte
 
 MAX_FRAME_BYTES = 16 * 1024
 
-ColumnKey = Literal["went_well", "to_improve", "ideas"]
+# Which keys exist depends on the board's template; ops check membership under the board lock (EDGE X1).
+ColumnKey = Annotated[str, StringConstraints(pattern=r"^[a-z0-9_]{1,24}$")]
 Phase = Literal["write", "group", "vote", "discuss", "closed"]
 NoteText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=280)]
 GroupTitle = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]

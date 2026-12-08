@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent, type KeyboardEvent } from 'react'
-import { COLUMNS, type ColumnKey, type Group, type Note } from '../types'
+import type { ColumnKey, Group, Note } from '../types'
 import type { DropTarget } from './actions'
 import { useBoard, userColor } from './context'
 import { useNoteDrag, type DragState } from './useNoteDrag'
@@ -243,7 +243,8 @@ export function Columns() {
   const notes = Object.values(state.notes)
   const groups = Object.values(state.groups)
   const dragged = drag ? state.notes[drag.noteId] : undefined
-  const [focused, setFocused] = useState<ColumnKey>('went_well')
+  const columns = state.board.columns
+  const [focused, setFocused] = useState<ColumnKey>(columns[0]?.key ?? '')
 
   // Keyboard shortcut: N starts a note in the focused column (the one last hovered or clicked).
   useEffect(() => {
@@ -264,8 +265,8 @@ export function Columns() {
 
   return (
     <>
-      <div className="columns">
-        {COLUMNS.map((c) => {
+      <div className="columns" style={{ '--cols': columns.length } as React.CSSProperties}>
+        {columns.map((c) => {
           const items = topLevelItems(
             notes.filter((n) => n.column_key === c.key),
             groups.filter((g) => g.column_key === c.key),
@@ -273,7 +274,8 @@ export function Columns() {
           return (
             <section
               key={c.key}
-              className={`column col-${c.key} ${drag?.over === `column:${c.key}` ? 'drop-over' : ''} ${
+              style={{ '--col': `var(--col-${c.color})` } as React.CSSProperties}
+              className={`column ${drag?.over === `column:${c.key}` ? 'drop-over' : ''} ${
                 phase === 'write' && focused === c.key ? 'focused' : ''
               }`}
               data-drop={`column:${c.key}`}
