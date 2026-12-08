@@ -133,23 +133,23 @@ Close codes: `1008` no access · `4001` logged out (that session's sockets close
 - **Server: 64 pytest cases over real sockets** against real uvicorn instances and a separate database, so concurrent clients genuinely race on the row locks. The multi-worker tests run a second server whose safety poll is 30 s, so anything it delivers within a test came through LISTEN/NOTIFY or the reconnect catch-up. A few unit tests drive the room sender directly with fake sockets (ordering, gap skip, slow consumers).
 - **Client: 13 `node --test` cases** for the sync store (seq ordering, gap → resync, optimistic confirm and rollback, reconnect), the timer math and the API client. They use Node's built-in runner and type stripping, so no test framework is added.
 - **Mutation checks:** each of the five phase-1 guard tests (W1, C4, C6, P1, C3) fails when its guarding line is removed, and the simulator's leak check fails when the placeholder branch in `present_note` is disabled. Removing the NOTIFY makes M2 and M6 fail; removing the reconnect catch-up makes M3 fail; removing the undo precondition makes U1 fail.
-- **`scripts/simulate.py --users 8 --seconds 60 --restart --workers 2`**: 8 clients spread over two worker processes, one of which is killed and restarted mid-run. Three consecutive passes; one of them:
+- **`scripts/simulate.py --users 8 --seconds 60 --restart --workers 2`**: 8 clients spread over two worker processes, one of which is killed and restarted mid-run, with undo and redo mixed into every phase. Three consecutive passes; one of them:
 
 ```
   .. forcing a restart of worker 2 of 2 during `vote`
 
 client                sent    ok  acks  errors  frames  reconn  resync  result
-sim604b10_0            447   305     0     142    2447       0       0  PASS
-sim604b10_1            427   291     0     121    2424       2       0  PASS
-sim604b10_2            442   280     0     146    2420       4       0  PASS
-sim604b10_3            440   270     0     151    2411       6       0  PASS
-sim604b10_4            389   247     0     133    2402       5       0  PASS
-sim604b10_5            414   254     0     152    2450       3       0  PASS
-sim604b10_6            452   281     0     162    2422       4       0  PASS
-sim604b10_7            408   286     0     110    2391       5       0  PASS
+simd3759f_0            429   295     0     134    2732       0       0  PASS
+simd3759f_1            455   258     0     184    2772       5       0  PASS
+simd3759f_2            415   253     0     152    2704       5       0  PASS
+simd3759f_3            405   269     0     134    2650       4       0  PASS
+simd3759f_4            436   269     0     158    2758       2       0  PASS
+simd3759f_5            424   234     0     165    2694       8       0  PASS
+simd3759f_6            432   257     0     172    2764       2       0  PASS
+simd3759f_7            457   257     0     174    2761       5       0  PASS
 
-board seq 2250 · notes 308 · groups 58 · votes 24 · action items 177 · workers 2 · restart yes · reveal seq 656
-rejections by code: budget_exhausted=966, phase_closed=81, gone=32, target_gone=18, no_vote=12, conflict=8
+board seq 2113 · notes 320 · groups 61 · votes 19 · action items 117 · workers 2 · restart yes · reveal seq 720
+rejections by code: budget_exhausted=1034, empty=69, phase_closed=60, target_gone=46, no_vote=26, gone=25, conflict=13
 
   [PASS] client state == fresh snapshot (every client)
   [PASS] fresh snapshot == DB (every client)
