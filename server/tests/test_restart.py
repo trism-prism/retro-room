@@ -7,7 +7,7 @@ import asyncpg
 
 from app.db import apply_schema
 
-from .conftest import TEST_URL, ServerThread
+from .conftest import TABLES, TEST_URL, ServerThread
 from .helpers import Team, User, advance, new_id
 
 VOLATILE = ("server_now", "presence")
@@ -80,7 +80,7 @@ async def test_f5_schema_apply_is_idempotent_and_serialized():
         tables = await pools[0].fetchval(
             "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public'"
         )
-        assert tables == 9
+        assert tables == len(TABLES.split(","))  # every table exactly once
     finally:
         for p in pools:
             await p.close()

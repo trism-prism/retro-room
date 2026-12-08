@@ -22,6 +22,9 @@ services:
     environment:
       DATABASE_URL: postgresql://retro:retro@db:5432/retro
       ALLOWED_ORIGINS: http://localhost:5173,http://127.0.0.1:5173
+      # Two worker processes on purpose: sockets on the same board land on different workers and still see one
+      # seq-ordered stream, fanned out through the op log + LISTEN/NOTIFY (PRD §4.3, EDGE M1-M6).
+      WEB_CONCURRENCY: "2"
     depends_on:
       db:
         condition: service_healthy
