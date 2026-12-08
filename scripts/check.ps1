@@ -39,6 +39,10 @@ try {
         Step 'client tests' @('quick', 'full') { npm test --prefix client --silent }
         Step 'typecheck' @('quick', 'full') { Push-Location client; try { npx tsc -b } finally { Pop-Location } }
         Step 'build' @('full') { npm run build --prefix client --silent }
+        # CI builds and smoke-tests the image in its own job; locally, full also proves the Dockerfile builds.
+        if (-not $env:CI -and (Get-Command docker -ErrorAction SilentlyContinue)) {
+            Step 'prod image' @('full') { docker build -q -t retro-room:check . | Out-Null }
+        }
     }
 } finally { Pop-Location }
 if ($failed.Count) { Write-Host "check ($Tier): FAILED -> $($failed -join ', ')" -ForegroundColor Red; exit 1 }

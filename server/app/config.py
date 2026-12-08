@@ -9,6 +9,8 @@ class Settings:
     session_days: int = 30
     cookie_secure: bool = False
     fanout_poll_seconds: float = 2.0  # safety poll of the op log if a NOTIFY is missed (EDGE M3)
+    static_dir: str | None = None  # the built SPA, served on the same origin in production
+    auth_rate_per_minute: int = 0  # signup/login attempts per IP per worker; 0 = off (tests)
 
 
 def load_settings() -> Settings:
@@ -18,4 +20,6 @@ def load_settings() -> Settings:
         allowed_origins=frozenset(o.strip() for o in origins.split(",") if o.strip()),
         cookie_secure=os.environ.get("COOKIE_SECURE", "0") == "1",
         fanout_poll_seconds=float(os.environ.get("FANOUT_POLL_SECONDS", "2.0")),
+        static_dir=os.environ.get("STATIC_DIR") or None,
+        auth_rate_per_minute=int(os.environ.get("AUTH_RATE_PER_MINUTE", "20")),
     )

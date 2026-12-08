@@ -126,7 +126,21 @@ async def _start_session(pool: asyncpg.Pool, request: Request, response: Respons
     )
 
 
-@router.post("/signup", status_code=201)
+def _rate_limit(request: Request) -> None:
+    limiter = request.app.state.auth_limiter
+    if limiter is None:
+        return
+    key = request.client.host if request.client else "unknown"
+    wait = limiter.check(key)
+    if wait is not None:
+        retry = {"Retry-After": str(int(wait) + 1)}
+        raise HTTPException(429, "Too many attempts. Try again in a minute.", headers=retry)
+
+
+RateLimited = Depends(_rate_limit)
+
+
+@router.post("/signup", status_code=201, dependencies=[RateLimited])
 async def signup(body: SignupIn, request: Request, response: Response, pool: PoolDep) -> dict:
     pw_hash = await hash_password(body.password)
     try:
@@ -145,7 +159,7 @@ async def signup(body: SignupIn, request: Request, response: Response, pool: Poo
     return _user_json(row["id"], body.username, body.email)
 
 
-@router.post("/login")
+@router.post("/login", dependencies=[RateLimited])
 async def login(body: LoginIn, request: Request, response: Response, pool: PoolDep) -> dict:
     row = await pool.fetchrow(
         "SELECT id, username, email, password_hash FROM users WHERE username = $1 OR email = $1",

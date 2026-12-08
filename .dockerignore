@@ -1,0 +1,15 @@
+**/node_modules
+**/.venv
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+**/.ruff_cache
+**/*.egg-info
+client/dist
+server/tests
+server/.simulate-server.log
+docs
+.git
+.github
+AGENTS.md
+CLAUDE.md

@@ -6,7 +6,9 @@
 
 React 19 + TypeScript + Vite · FastAPI + Python 3.12 · PostgreSQL 16 through asyncpg with raw SQL · plain WebSockets. There are no sync, CRDT, realtime or drag-and-drop libraries: the sync model is the point of the project.
 
-Spec: [`docs/PRD.md`](docs/PRD.md) · concurrency contract: [`docs/EDGE_CASES.md`](docs/EDGE_CASES.md)
+Spec: [`docs/PRD.md`](docs/PRD.md) · concurrency contract: [`docs/EDGE_CASES.md`](docs/EDGE_CASES.md) · deploy: [`docs/DEPLOY.md`](docs/DEPLOY.md)
+
+**Live demo:** _coming soon (Fly.io)._ Log in as `demo_alex` / `demo_sam` / `demo_kai` to see a retro in every phase.
 
 ---
 
@@ -33,6 +35,17 @@ server/.venv/Scripts/python scripts/simulate.py --users 8 --seconds 60 --restart
 ```
 
 `check.ps1` starts `docker compose up -d db` itself if needed. CI runs the same script against a `postgres:16` service container (`.github/workflows/check.yml`).
+
+### Production image
+
+```sh
+docker build -t retro-room:prod .                          # client build + server, one origin
+docker run --rm -e DATABASE_URL=... retro-room:prod python -m app.migrate
+docker run -p 8080:8080 -e DATABASE_URL=... -e ALLOWED_ORIGINS=http://127.0.0.1:8080 -e COOKIE_SECURE=0 retro-room:prod
+DEMO_PASSWORD=... server/.venv/Scripts/python scripts/seed_demo.py http://127.0.0.1:8080
+```
+
+The root `Dockerfile` serves the built SPA, `/api` and `/ws` from one uvicorn process group, so production has the same single origin as development. CI builds it, runs it against Postgres and seeds the demo through it twice (`scripts/smoke_image.sh`). Fly.io config and the owner's deploy steps are in [`docs/DEPLOY.md`](docs/DEPLOY.md).
 
 ---
 
@@ -129,6 +142,8 @@ Close codes: `1008` no access · `4001` logged out (that session's sockets close
 - **Accept-then-close on auth failure** (see the protocol section), and **logout closes that session's sockets**, the gap the reference implementation left open.
 - **Fan-out through an op log, not through NOTIFY payloads.** A NOTIFY payload is capped at 8 KB and is lost if a listener is disconnected when it fires. Keeping the notification as a bare `board:seq` doorbell and the data in a table makes catch-up after any blip a plain `seq > last` read, and gives every worker exactly the same input to render from. The cost is one extra insert per op and a table that grows with the board's history. The same log is what per-user undo builds on.
 - **Undo is compare-and-set, and runs as a normal op.** Each undoable op records an `undo` and a `redo` spec: the inverse op plus a precondition on what the entity must still look like (the note's text, its place, the group's title, the action item's fields). Preconditions compare values, not version numbers, because undo and redo bump versions themselves. If anyone else changed the entity since, the undo is refused and that step is dropped, so it can never overwrite a teammate's later change. When it does apply, it goes through the same handlers, so phase gates, the vote budget and tombstones still hold. Facilitator controls aren't undoable: going back a phase is already its own op.
+- **Production is one origin.** FastAPI serves the built SPA after every API route, with an `index.html` fallback for client routes and immutable caching for Vite's fingerprinted assets. Cookies stay `SameSite=Lax` and same-origin, the Origin allow-list keeps guarding WebSocket handshakes, and there's no CORS layer to get wrong.
+- **The demo is seeded through the API, not SQL.** `seed_demo.py` is a client like the browser: every note, vote and phase change goes through the op path, seq and fan-out. It reads each retro's phase and only does what's left, so a second run changes nothing, and a run that died halfway resumes.
 - **Columns as data, validated in the op, not in a CHECK.** Which keys are valid depends on the board, so the database only enforces the key format and the op checks membership against the locked board row. Columns are fixed at creation: renaming or removing a column under existing notes would need its own concurrency rules, and nobody asked for it.
 - **Carry-over reads the old retro under `FOR SHARE`.** Every op on that retro holds its board row `FOR UPDATE` until commit, so the copy waits for in-flight ops and sees one consistent seq. Without it, a "done" tick committing mid-copy could be half-seen.
 - **Presence in a table with heartbeats.** Sockets of one user can sit on different workers, so tab counts are aggregated in SQL. A worker that dies without cleaning up stops heartbeating, and its rows stop counting after 30 s.
@@ -136,7 +151,7 @@ Close codes: `1008` no access · `4001` logged out (that session's sockets close
 
 ## How it was verified
 
-- **Server: 69 pytest cases over real sockets** against real uvicorn instances and a separate database, so concurrent clients genuinely race on the row locks. The multi-worker tests run a second server whose safety poll is 30 s, so anything it delivers within a test came through LISTEN/NOTIFY or the reconnect catch-up. A few unit tests drive the room sender directly with fake sockets (ordering, gap skip, slow consumers).
+- **Server: 72 pytest cases over real sockets** against real uvicorn instances and a separate database, so concurrent clients genuinely race on the row locks. The multi-worker tests run a second server whose safety poll is 30 s, so anything it delivers within a test came through LISTEN/NOTIFY or the reconnect catch-up. A few unit tests drive the room sender directly with fake sockets (ordering, gap skip, slow consumers).
 - **Client: 13 `node --test` cases** for the sync store (seq ordering, gap → resync, optimistic confirm and rollback, reconnect), the timer math and the API client. They use Node's built-in runner and type stripping, so no test framework is added.
 - **Mutation checks:** each of the five phase-1 guard tests (W1, C4, C6, P1, C3) fails when its guarding line is removed, and the simulator's leak check fails when the placeholder branch in `present_note` is disabled. Removing the NOTIFY makes M2 and M6 fail; removing the reconnect catch-up makes M3 fail; removing the undo precondition makes U1 fail; removing the column check makes X1 fail.
 - **`scripts/simulate.py --users 8 --seconds 60 --restart --workers 2`**: 8 clients spread over two worker processes, one of which is killed and restarted mid-run, with undo and redo mixed into every phase and a random template. Three consecutive passes; one of them:
@@ -241,6 +256,7 @@ Every ID in [`docs/EDGE_CASES.md`](docs/EDGE_CASES.md), with the test that cover
 
 ## Known limitations
 
+- **The signup/login rate limit is per worker, in memory.** With N workers on M machines a client gets up to N×M times the budget. Argon2 already makes each guess expensive; a shared limit would need Redis or a table, and isn't worth it for a demo.
 - **The op log grows with each board's history** (one row per op; a phase change row carries the board's full state). That's fine at ≤500 notes per board, but there's no pruning yet.
 - **Columns are fixed once a retro exists.** There's no adding, renaming or removing columns on a live board.
 - **Carry-over brings every member of the earlier retro along**, since action-item owners must be members. Remove people by not carrying over, for now: there's no "remove member".
@@ -269,6 +285,7 @@ Suggested reading order:
 8. `client/src/board/store.ts`: the client half (ordering, gap buffer, pending ops, reconnect).
 9. `client/src/board/actions.ts`: each op's optimistic effect.
 10. `server/tests/` and `scripts/simulate.py`: the evidence.
+11. `Dockerfile`, `server/app/main.py` (`_serve_spa`) and `docs/DEPLOY.md`: production.
 
 ## Dependencies beyond the fixed stack
 

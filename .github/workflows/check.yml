@@ -40,3 +40,35 @@ jobs:
         run: pwsh -NoProfile -File scripts/setup.ps1
       - name: Check (full)
         run: pwsh -NoProfile -File scripts/check.ps1 -Tier full
+
+  image:
+    # The production image: build it, run it, and seed the demo through it (scripts/smoke_image.sh).
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: retro
+          POSTGRES_PASSWORD: retro
+          POSTGRES_DB: retro
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U retro -d retro"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Seed script deps
+        run: pip install httpx websockets
+      - name: Build
+        run: docker build -t retro-room:ci .
+      - name: Smoke
+        env:
+          SMOKE_DATABASE_URL: postgresql://retro:retro@127.0.0.1:5432/retro
+        run: bash scripts/smoke_image.sh retro-room:ci

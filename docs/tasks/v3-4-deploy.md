@@ -9,8 +9,14 @@
 4. Public-exposure hardening: login/signup rate limit, secure cookie, Origin allow-list from env.
 
 ## Acceptance criteria
-- [ ] `check.ps1 -Tier full` green. CI builds the prod image and smoke-tests `/api/health` and `/`.
-- [ ] The seed script runs twice cleanly. PR opened, not merged.
+- [x] `check.ps1 -Tier full` green. CI builds the prod image and smoke-tests `/api/health` and `/`.
+- [x] The seed script runs twice cleanly. PR opened, not merged.
 
 ## Waiting on you
-_(The deploy commands land here when the PR is ready.)_
+Nothing blocks the PR. To put the demo live (full detail in `docs/DEPLOY.md`):
+1. `fly auth login`, then `fly launch --no-deploy --copy-config --name <app-name>`. If the name isn't `retro-room`, update `app` and `ALLOWED_ORIGINS` in `fly.toml`.
+2. Create Postgres 16 (Fly Managed Postgres or Neon) and copy the **direct** (unpooled) URL.
+3. `fly secrets set DATABASE_URL='postgresql://...?sslmode=require'`
+4. `fly deploy`, then `fly scale count 2`.
+5. `DEMO_PASSWORD='<choose one>' server/.venv/Scripts/python scripts/seed_demo.py https://<app-name>.fly.dev`
+6. Replace "coming soon" in the README's **Live demo** line with the URL.
