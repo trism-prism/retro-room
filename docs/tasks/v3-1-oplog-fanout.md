@@ -22,4 +22,4 @@ Remove the single-process limit. Any number of uvicorn workers serve the same bo
 - [ ] PR opened. Do not merge.
 
 ## Waiting on you
-_(Nothing yet.)_
+- Nothing blocking. PR is ready for review (base `main`).

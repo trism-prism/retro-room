@@ -133,20 +133,20 @@ Close codes: `1008` no access · `4001` logged out (that session's sockets close
 - **`scripts/simulate.py --users 8 --seconds 60 --restart --workers 2`**: 8 clients spread over two worker processes, one of which is killed and restarted mid-run. Three consecutive passes; one of them:
 
 ```
-  .. forcing a server restart during `vote`
+  .. forcing a restart of worker 2 of 2 during `vote`
 
 client                sent    ok  acks  errors  frames  reconn  resync  result
-simb6dcf7_0            284   220     0      64    1866       3       0  PASS
-simb6dcf7_1            293   217     0      73    1869       4       0  PASS
-simb6dcf7_2            300   214     0      71    1867       4       0  PASS
-simb6dcf7_3            301   245     0      53    1845       4       0  PASS
-simb6dcf7_4            304   210     0      69    1851       6       0  PASS
-simb6dcf7_5            302   213     0      76    1865       6       0  PASS
-simb6dcf7_6            271   215     0      45    1839       5       0  PASS
-simb6dcf7_7            272   190     0      53    1815       7       0  PASS
+sim604b10_0            447   305     0     142    2447       0       0  PASS
+sim604b10_1            427   291     0     121    2424       2       0  PASS
+sim604b10_2            442   280     0     146    2420       4       0  PASS
+sim604b10_3            440   270     0     151    2411       6       0  PASS
+sim604b10_4            389   247     0     133    2402       5       0  PASS
+sim604b10_5            414   254     0     152    2450       3       0  PASS
+sim604b10_6            452   281     0     162    2422       4       0  PASS
+sim604b10_7            408   286     0     110    2391       5       0  PASS
 
-board seq 1752 · notes 326 · groups 54 · votes 22 · action items 144 · restart yes · reveal seq 606
-rejections by code: budget_exhausted=391, phase_closed=39, gone=22, target_gone=20, conflict=17, no_vote=15
+board seq 2250 · notes 308 · groups 58 · votes 24 · action items 177 · workers 2 · restart yes · reveal seq 656
+rejections by code: budget_exhausted=966, phase_closed=81, gone=32, target_gone=18, no_vote=12, conflict=8
 
   [PASS] client state == fresh snapshot (every client)
   [PASS] fresh snapshot == DB (every client)
