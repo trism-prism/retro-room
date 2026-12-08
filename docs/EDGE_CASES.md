@@ -61,3 +61,27 @@ V2. Note text 1–280, group title 1–120, retro title 1–120, action text 1�
 V3. Strings are trimmed, and empty-after-trim is rejected.
 V4. Unknown or foreign ids (a note from another board, a non-member owner for an action item) → `not_found`, never a 500.
 V5. Budget 1–10, timer 1–30 minutes. Out of range → rejected.
+
+## M: Multi-worker (phase 3)
+M1. Clients connected to different workers on the same board → identical frame sequences (same seq, same per-recipient content) for concurrent ops.
+M2. An op committed on worker A reaches clients on worker B in seq order with no gaps. Fan-out reads the committed op log, not the in-process result.
+M3. A worker's LISTEN connection drops mid-burst and reconnects → its rooms catch up from the op log. No frame is lost or reordered.
+M4. Presence aggregates across workers (deduped by user with a tab count). The rows of a crashed worker expire within 30 s.
+M5. Logout handled by worker A → that session's sockets on worker B close with 4001.
+M6. A phase change committed on A → clients on B get the per-recipient snapshot. No other user's `write` text reaches them (P1 still holds).
+
+## U: Undo/redo (phase 3)
+U1. Undo is compare-and-set: if anyone else changed the entity since the op being undone, undo is refused with `conflict` and nothing changes. The refused step is consumed.
+U2. Undo then redo round-trips (create ↔ delete, edit ↔ edit back, move ↔ move back), each as a normal op with its own seq.
+U3. Undo of an op whose phase has passed → `phase_closed`, nothing persisted.
+U4. The same user sends undo from two tabs at once → exactly one step is undone (the member's undo cursor is row-locked).
+U5. Undo of a move whose original group has since dissolved → `target_gone`.
+U6. Undo/redo of votes go through the normal budget check (C4 still holds).
+U7. A new ordinary op clears the user's redo chain. Facilitator controls (phase, budget, timer, handoff) are not undoable.
+
+## X: Templates and carry-over (phase 3)
+X1. A note or move into a column the board doesn't have → `invalid`, nothing persisted.
+X2. Carry-over copies exactly the source retro's not-done action items (and its members, so owners stay valid) in the same transaction that creates the retro. A concurrent update on the source can't tear the copy.
+X3. Carrying over from a retro you aren't a member of → 404, no retro created.
+X4. Template columns: 1–6, keys `[a-z0-9_]{1,24}` unique, labels 1–40 → otherwise 422.
+X5. Boards created before templates load with the default three columns.

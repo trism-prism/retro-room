@@ -56,7 +56,7 @@ No other roles. No share-by-link. No anonymous access.
 - GitHub Actions CI running `scripts/check.ps1 -Tier full` against a Postgres service container.
 - UX polish: keyboard shortcuts for adding notes, an empty state per column, a connection status pill, optimistic-update rollback animations, a dark theme.
 
-### 4.3 Phase 3: full portfolio build (held: do not start without the owner's go-ahead)
+### 4.3 Phase 3: full portfolio build (approved by the owner 2026-12-07; task specs `docs/tasks/v3-*.md`)
 
 - Horizontal scale: several uvicorn workers. Fan-out via Postgres `LISTEN/NOTIFY` on a per-board channel carrying `(board_id, seq)`. Each worker re-reads and filters per recipient locally.
 - Per-user undo/redo with server-side op logs (inverse ops through the normal path).
