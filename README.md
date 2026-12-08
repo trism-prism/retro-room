@@ -145,17 +145,17 @@ Close codes: `1008` no access · `4001` logged out (that session's sockets close
   .. forcing a restart of worker 2 of 2 during `vote`
 
 client                sent    ok  acks  errors  frames  reconn  resync  result
-simd3759f_0            429   295     0     134    2732       0       0  PASS
-simd3759f_1            455   258     0     184    2772       5       0  PASS
-simd3759f_2            415   253     0     152    2704       5       0  PASS
-simd3759f_3            405   269     0     134    2650       4       0  PASS
-simd3759f_4            436   269     0     158    2758       2       0  PASS
-simd3759f_5            424   234     0     165    2694       8       0  PASS
-simd3759f_6            432   257     0     172    2764       2       0  PASS
-simd3759f_7            457   257     0     174    2761       5       0  PASS
+sim76de06_0            285   195     0      90    1856       0       0  PASS
+sim76de06_1            324   181     0     136    1915       4       0  PASS
+sim76de06_2            312   171     0     131    1903       1       0  PASS
+sim76de06_3            301   188     0     101    1866       5       0  PASS
+sim76de06_4            305   161     0     136    1896       2       0  PASS
+sim76de06_5            355   164     0     144    1930       4       0  PASS
+sim76de06_6            290   189     0      87    1818       5       0  PASS
+sim76de06_7            271   165     0      88    1778       6       0  PASS
 
-board seq 2113 · notes 320 · groups 61 · votes 19 · action items 117 · workers 2 · restart yes · reveal seq 720
-rejections by code: budget_exhausted=1034, empty=69, phase_closed=60, target_gone=46, no_vote=26, gone=25, conflict=13
+board seq 1434 · notes 199 · groups 36 · votes 22 · action items 107 · template mad-sad-glad · workers 2 · restart yes · reveal seq 390
+rejections by code: budget_exhausted=684, phase_closed=108, empty=28, gone=25, conflict=24, no_vote=23, target_gone=17, invalid=4
 
   [PASS] client state == fresh snapshot (every client)
   [PASS] fresh snapshot == DB (every client)
