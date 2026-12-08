@@ -1,7 +1,7 @@
 #requires -Version 7
 # scripts/check.ps1: the deterministic "done" gate for humans, agents, Orca automations and CI.
 #   pwsh -NoProfile -File scripts/check.ps1 -Tier fast|quick|full
-#   fast: lint      quick: + typecheck, tests      full: + client build
+#   fast: lint      quick: + typecheck, server + client tests      full: + client build
 # Exit code 0 = pass. pytest needs Postgres: the script starts `docker compose up -d db` unless
 # TEST_ADMIN_DATABASE_URL is set (CI points it at a service container instead).
 param([ValidateSet('fast', 'quick', 'full')][string]$Tier = 'quick')
@@ -32,10 +32,11 @@ $py = if (Test-Path 'server/.venv/Scripts/python.exe') { 'server/.venv/Scripts/p
 try {
     Step 'docs present' @('fast', 'quick', 'full') { foreach ($f in 'docs/PRD.md', 'docs/EDGE_CASES.md') { if (-not (Test-Path $f)) { throw "missing $f" } } }
     if ($hasServer) {
-        Step 'ruff' @('fast', 'quick', 'full') { & $py -m ruff check server/app server/tests }
+        Step 'ruff' @('fast', 'quick', 'full') { & $py -m ruff check server/app server/tests scripts }
         Step 'pytest' @('quick', 'full') { Ensure-Db; Push-Location server; try { & ../$py -m pytest -q } finally { Pop-Location } }
     }
     if ($hasClient) {
+        Step 'client tests' @('quick', 'full') { npm test --prefix client --silent }
         Step 'typecheck' @('quick', 'full') { Push-Location client; try { npx tsc -b } finally { Pop-Location } }
         Step 'build' @('full') { npm run build --prefix client --silent }
     }

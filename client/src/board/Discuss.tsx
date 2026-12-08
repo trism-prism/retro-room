@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { COLUMNS, type ActionItem } from '../types'
 import { topLevelItems } from './Columns'
 import { useBoard } from './context'
+import { useRolledBack } from './useRolledBack'
 
 export function Discuss() {
   const { state } = useBoard()
@@ -19,7 +20,7 @@ export function Discuss() {
     <div className="discuss">
       <section className="ranked">
         <h3>Top items</h3>
-        {items.length === 0 && <p className="muted empty">No notes were added in this retro.</p>}
+        {items.length === 0 && <div className="empty-state">No notes were added in this retro.</div>}
         <ol>
           {items.map(({ it, id, votes }) => (
             <li key={id} className="card ranked-item">
@@ -53,6 +54,7 @@ export function Discuss() {
 function ActionRow({ item }: { item: ActionItem }) {
   const { state, actions, online } = useBoard()
   const [text, setText] = useState<string | null>(null)
+  const rolledBack = useRolledBack(item.id)
   const editable = online && state.board.phase === 'discuss'
   // A closed retro stays read-only except for ticking action items off (PRD §4.1.13).
   const canTick = online && (state.board.phase === 'discuss' || state.board.phase === 'closed')
@@ -64,7 +66,7 @@ function ActionRow({ item }: { item: ActionItem }) {
   }
 
   return (
-    <li className={`action-item ${item.done ? 'done' : ''}`}>
+    <li className={`action-item ${item.done ? 'done' : ''} ${rolledBack ? 'rolled-back' : ''}`}>
       <input
         type="checkbox"
         checked={item.done}
@@ -121,7 +123,12 @@ function ActionItems() {
   return (
     <section className="actions card">
       <h3>Action items</h3>
-      {items.length === 0 && <p className="muted empty">No action items yet.</p>}
+      {items.length === 0 && (
+        <div className="empty-state">
+          <span>No action items yet.</span>
+          {state.board.phase === 'discuss' && <span>Add one below for each thing the team will actually do.</span>}
+        </div>
+      )}
       <ul>
         {items.map((a) => (
           <ActionRow key={a.id} item={a} />

@@ -69,7 +69,7 @@ class ServerProcess:
 
     async def start(self) -> None:
         env = {**os.environ, "DATABASE_URL": self.db_url, "ALLOWED_ORIGINS": ORIGIN}
-        self.proc = subprocess.Popen(
+        self.proc = subprocess.Popen(  # noqa: ASYNC220 (Popen returns immediately)
             [sys.executable, "-m", "uvicorn", "app.main:app", "--app-dir", str(SERVER), "--host", "127.0.0.1",
              "--port", str(self.port), "--ws-max-size", "65536", "--log-level", "warning"],
             env=env, stdout=self.log, stderr=self.log,
@@ -151,7 +151,7 @@ class SimClient:
                     async for raw in ws:
                         self._on_frame(str(raw))
                         attempt = 0
-            except (OSError, ConnectionClosed, TimeoutError, asyncio.TimeoutError) as exc:
+            except (OSError, ConnectionClosed, TimeoutError) as exc:
                 self.stats["conn_errors"] += 1
                 if isinstance(exc, ConnectionClosed) and exc.rcvd and exc.rcvd.code in (1008, 4001):
                     raise

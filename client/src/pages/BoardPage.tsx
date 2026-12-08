@@ -8,6 +8,22 @@ import { Discuss } from '../board/Discuss'
 import { FacilitatorTools, Invite, PhaseBar, Presence, Timer } from '../board/Header'
 import { BoardStore, type Status } from '../board/store'
 
+const PILL_TEXT: Record<Status, string> = {
+  connecting: 'Connecting…',
+  open: 'Live',
+  reconnecting: 'Reconnecting…',
+  denied: 'No access',
+  logged_out: 'Logged out',
+}
+
+function StatusPill({ status }: { status: Status }) {
+  return (
+    <span className={`pill ${status}`} role="status" title="Connection status">
+      {PILL_TEXT[status]}
+    </span>
+  )
+}
+
 const STATUS_TEXT: Partial<Record<Status, string>> = {
   connecting: 'Connecting…',
   reconnecting: 'Reconnecting… changes are paused until we are back.',
@@ -76,7 +92,10 @@ export function BoardPage() {
         )}
         <header className="board-header">
           <div className="row space">
-            <h1>{state.board.title}</h1>
+            <span className="row">
+              <h1>{state.board.title}</h1>
+              <StatusPill status={view.status} />
+            </span>
             <Timer />
           </div>
           <PhaseBar />
