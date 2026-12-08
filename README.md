@@ -8,7 +8,7 @@ React 19 + TypeScript + Vite · FastAPI + Python 3.12 · PostgreSQL 16 through a
 
 Spec: [`docs/PRD.md`](docs/PRD.md) · concurrency contract: [`docs/EDGE_CASES.md`](docs/EDGE_CASES.md) · deploy: [`docs/DEPLOY.md`](docs/DEPLOY.md) · load test: [`docs/LOADTEST.md`](docs/LOADTEST.md)
 
-**Live demo:** _coming soon (Fly.io)._ Log in as `demo_alex` / `demo_sam` / `demo_kai` to see a retro in every phase.
+**Live demo:** _coming soon (Fly.io)._ Click **Try the demo**: no signup, a private retro with two simulated teammates who write, group and vote alongside you.
 
 ---
 
@@ -101,6 +101,15 @@ Any number of uvicorn workers serve the same board (`WEB_CONCURRENCY`, 2 under d
 
 A retro's columns are data, chosen when it's created: a built-in template (Went well / To improve / Ideas, Start / Stop / Continue, Mad / Sad / Glad, 4 Ls), one of your own (`GET/POST/DELETE /api/templates`), or columns given inline (1–6 columns, keys `[a-z0-9_]{1,24}`, colors from a fixed palette so contrast holds in both themes). Ops check every `column_key` against the board's columns under the board lock. `POST /api/retros` also takes `carry_from`: the earlier retro's unfinished action items are copied in the same transaction that creates the new one, along with its members (so every owner stays valid), and show a "from <retro>" badge.
 
+## Try the demo: a sandbox per visitor
+
+A public link with shared demo accounts falls apart: the first visitor to close a retro ruins it for the next, and someone arriving alone sees nothing happen in real time. So `POST /api/demo` (the **Try the demo** button) builds a private sandbox for each visitor: a throwaway guest account, two simulated teammates, a closed retro to look around, and a live one with last sprint's unfinished action items carried over. It takes well under a second.
+
+- **Everything goes through the op path.** The sandbox is built with `run_op`, `insert_board` and `add_member`, the same code a browser's ops and REST calls reach, so the seq, op log and undo bookkeeping are real and there's no second way to write a board.
+- **The teammates are server-side drivers.** While the visitor has the live retro open, a task on that worker takes one step every few seconds based on the board's state: write a note (which the visitor sees as "Someone is writing…" until Group), group two notes, spend votes, add an action item. They show as online through the same presence table as real tabs.
+- **Two drivers can't double anything.** Notes and the action item have fixed ids, each vote has a fixed `op_id`, and one-off steps (the group, its title, the action item) are claimed with a single conditional `UPDATE … RETURNING`. So a second tab on another worker, or a reload, starts a second driver that changes nothing.
+- **Sandboxes are closed and temporary.** Guests can't invite anyone and can't be invited; they can't log in with a password; their session ends with the sandbox. A cleanup deletes expired sandboxes (24 h) under an advisory lock. Starting one is rate limited per IP and capped globally.
+
 ## Design and accessibility
 
 The look is paper notes on a desk: a warm charcoal desk in the dark theme (the default) or warm paper in the light one. Notes are cards with a strip of their column's color, and one accent, marker yellow, marks the next action and keyboard focus. The type is Atkinson Hyperlegible Next for reading and Bricolage Grotesque for the wordmark and headings, both self-hosted (bundled from `@fontsource-variable`, no font CDN). Spacing, radius, motion and type are CSS variables in `client/src/styles.css`, with no UI kit. Screenshots of every phase in both themes, plus narrow widths, are in [`docs/media/design/`](docs/media/design/).
@@ -163,6 +172,7 @@ Close codes: `1008` no access · `4001` logged out (that session's sockets close
 - **Fan-out through an op log, not through NOTIFY payloads.** A NOTIFY payload is capped at 8 KB and is lost if a listener is disconnected when it fires. Keeping the notification as a bare `board:seq` doorbell and the data in a table makes catch-up after any blip a plain `seq > last` read, and gives every worker exactly the same input to render from. The cost is one extra insert per op and a table that grows with the board's history. The same log is what per-user undo builds on.
 - **Undo is compare-and-set, and runs as a normal op.** Each undoable op records an `undo` and a `redo` spec: the inverse op plus a precondition on what the entity must still look like (the note's text, its place, the group's title, the action item's fields). Preconditions compare values, not version numbers, because undo and redo bump versions themselves. If anyone else changed the entity since, the undo is refused and that step is dropped, so it can never overwrite a teammate's later change. When it does apply, it goes through the same handlers, so phase gates, the vote budget and tombstones still hold. Facilitator controls aren't undoable: going back a phase is already its own op.
 - **Production is one origin.** FastAPI serves the built SPA after every API route, with an `index.html` fallback for client routes and immutable caching for Vite's fingerprinted assets. Cookies stay `SameSite=Lax` and same-origin, the Origin allow-list keeps guarding WebSocket handshakes, and there's no CORS layer to get wrong.
+- **A sandbox per visitor instead of shared demo accounts.** Shared accounts can be wrecked by any one visitor and show nothing live to someone alone. A sandbox costs about 40 small transactions and three user rows, is invisible to everyone else, and deletes itself. The simulated teammates are scripted rather than clever on purpose: their job is to show the sync model (private writing, a group appearing, votes landing), not to be convincing people.
 - **The demo is seeded through the API, not SQL.** `seed_demo.py` is a client like the browser: every note, vote and phase change goes through the op path, seq and fan-out. It reads each retro's phase and only does what's left, so a second run changes nothing, and a run that died halfway resumes.
 - **Columns as data, validated in the op, not in a CHECK.** Which keys are valid depends on the board, so the database only enforces the key format and the op checks membership against the locked board row. Columns are fixed at creation: renaming or removing a column under existing notes would need its own concurrency rules, and nobody asked for it.
 - **Carry-over reads the old retro under `FOR SHARE`.** Every op on that retro holds its board row `FOR UPDATE` until commit, so the copy waits for in-flight ops and sees one consistent seq. Without it, a "done" tick committing mid-copy could be half-seen.
@@ -171,9 +181,9 @@ Close codes: `1008` no access · `4001` logged out (that session's sockets close
 
 ## How it was verified
 
-- **Server: 72 pytest cases over real sockets** against real uvicorn instances and a separate database, so concurrent clients genuinely race on the row locks. The multi-worker tests run a second server whose safety poll is 30 s, so anything it delivers within a test came through LISTEN/NOTIFY or the reconnect catch-up. A few unit tests drive the room sender directly with fake sockets (ordering, gap skip, slow consumers).
+- **Server: 79 pytest cases over real sockets** against real uvicorn instances and a separate database, so concurrent clients genuinely race on the row locks. The multi-worker tests run a second server whose safety poll is 30 s, so anything it delivers within a test came through LISTEN/NOTIFY or the reconnect catch-up. A few unit tests drive the room sender directly with fake sockets (ordering, gap skip, slow consumers).
 - **Client: 13 `node --test` cases** for the sync store (seq ordering, gap → resync, optimistic confirm and rollback, reconnect), the timer math and the API client. They use Node's built-in runner and type stripping, so no test framework is added.
-- **Mutation checks:** each of the five phase-1 guard tests (W1, C4, C6, P1, C3) fails when its guarding line is removed, and the simulator's leak check fails when the placeholder branch in `present_note` is disabled. Removing the NOTIFY makes M2 and M6 fail; removing the reconnect catch-up makes M3 fail; removing the undo precondition makes U1 fail; removing the column check makes X1 fail.
+- **Mutation checks:** each of the five phase-1 guard tests (W1, C4, C6, P1, C3) fails when its guarding line is removed, and the simulator's leak check fails when the placeholder branch in `present_note` is disabled. Removing the NOTIFY makes M2 and M6 fail; removing the reconnect catch-up makes M3 fail; removing the undo precondition makes U1 fail; removing the column check makes X1 fail. For sandboxes, letting guests invite or be invited makes D3 fail, dropping the expiry check on sessions makes D2 fail, and making the step claim non-atomic makes D4 fail.
 - **`scripts/simulate.py --users 8 --seconds 60 --restart --workers 2`**: 8 clients spread over two worker processes, one of which is killed and restarted mid-run, with undo and redo mixed into every phase and a random template. Three consecutive passes; one of them:
 
 ```
@@ -273,8 +283,17 @@ Every ID in [`docs/EDGE_CASES.md`](docs/EDGE_CASES.md), with the test that cover
 | X3 | `test_templates.py::test_x3_carry_from_a_retro_you_are_not_in_is_404_and_creates_nothing` |
 | X4 | `test_templates.py::test_x4_template_validation` |
 | X5 | `test_templates.py::test_x5_boards_from_before_templates_get_the_default_columns` |
+| D1 | `test_demo.py::test_d1_each_visit_gets_its_own_seeded_sandbox` |
+| D2 | `test_demo.py::test_d2_sandbox_accounts_cant_log_in_and_sessions_end_with_the_sandbox` |
+| D3 | `test_demo.py::test_d3_a_sandbox_is_closed_both_ways` |
+| D4 | `test_demo.py::test_d4_teammates_act_through_the_op_path_in_every_phase`, `test_d4_a_teammate_driver_on_each_worker_doubles_nothing` (two workers, plus ten concurrent claims of one step) |
+| D5 | `test_demo.py::test_d5_rate_limited_and_capped` |
+| D6 | `test_demo.py::test_d6_cleanup_deletes_expired_sandboxes_and_nothing_else` |
 
 ## Known limitations
+
+- **Simulated teammates only act while you have the live demo retro open**, and only up to 20 minutes per visit. They're scripted: they write the same notes in every sandbox and don't react to what you write.
+- **A demo guest can't become a real account.** Signing up starts fresh; the sandbox is deleted on schedule.
 
 - **The signup/login rate limit is per worker, in memory.** With N workers on M machines a client gets up to N×M times the budget. Argon2 already makes each guess expensive; a shared limit would need Redis or a table, and isn't worth it for a demo.
 - **The op log grows with each board's history** (one row per op; a phase change row carries the board's full state). That's fine at ≤500 notes per board, but there's no pruning yet.
@@ -304,8 +323,9 @@ Suggested reading order:
 7. `server/app/realtime/endpoint.py`: the handshake, frame validation and error mapping.
 8. `client/src/board/store.ts`: the client half (ordering, gap buffer, pending ops, reconnect).
 9. `client/src/board/actions.ts`: each op's optimistic effect.
-10. `server/tests/` and `scripts/simulate.py`: the evidence.
-11. `Dockerfile`, `server/app/main.py` (`_serve_spa`) and `docs/DEPLOY.md`: production.
+10. `server/app/demo.py`: the sandbox, built through the op path, and the idempotent teammate drivers.
+11. `server/tests/` and `scripts/simulate.py`: the evidence.
+12. `Dockerfile`, `server/app/main.py` (`_serve_spa`) and `docs/DEPLOY.md`: production.
 
 ## Dependencies beyond the fixed stack
 

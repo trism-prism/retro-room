@@ -27,6 +27,9 @@ export interface User {
   id: string
   username: string
   email: string
+  /** A demo sandbox visitor: the account and everything in it is deleted at expires_at. */
+  guest?: boolean
+  expires_at?: string
 }
 
 export interface RetroSummary {

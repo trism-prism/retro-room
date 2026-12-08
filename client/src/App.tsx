@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { Link, Navigate, Route, Routes, useLocation } from 'react-router-dom'
+import { Link, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from './auth'
 import { AuthPage } from './pages/AuthPage'
 import { BoardPage } from './pages/BoardPage'
@@ -61,10 +61,38 @@ function TopBar() {
   )
 }
 
+const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' })
+
+/** Shown to demo guests on every page: what's simulated, and when it all goes away. */
+function SandboxBanner() {
+  const { user, logout } = useAuth()
+  const navigate = useNavigate()
+  if (!user?.guest || !user.expires_at) return null
+  const hours = Math.max(1, Math.round((Date.parse(user.expires_at) - Date.now()) / 3_600_000))
+  return (
+    <div className="sandbox-banner" role="note">
+      <span>
+        <strong>Demo retro.</strong> The other two people here are simulated teammates. This retro is deleted{' '}
+        {rtf.format(hours, 'hour')}.
+      </span>
+      <button
+        className="link small"
+        onClick={async () => {
+          await logout()
+          navigate('/signup')
+        }}
+      >
+        Sign up to run your own
+      </button>
+    </div>
+  )
+}
+
 export function App() {
   return (
     <>
       <TopBar />
+      <SandboxBanner />
       <Routes>
         <Route path="/login" element={<AuthPage mode="login" />} />
         <Route path="/signup" element={<AuthPage mode="signup" />} />

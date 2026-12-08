@@ -14,8 +14,12 @@ export function AuthPage({ mode }: { mode: 'login' | 'signup' }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
+  const [demoBusy, setDemoBusy] = useState(false)
+  const [demoError, setDemoError] = useState<string | null>(null)
+  const [demoRetro, setDemoRetro] = useState<string | null>(null)
 
-  if (user) return <Navigate to={next.startsWith('/') ? next : '/'} replace />
+  // Logged in (including just now): go on. A new demo goes straight to its live retro.
+  if (user) return <Navigate to={demoRetro ?? (next.startsWith('/') ? next : '/')} replace />
 
   async function submit(e: FormEvent) {
     e.preventDefault()
@@ -36,6 +40,20 @@ export function AuthPage({ mode }: { mode: 'login' | 'signup' }) {
       if (err instanceof ApiError) setFieldErrors(err.fieldErrors)
     } finally {
       setBusy(false)
+    }
+  }
+
+  async function tryDemo() {
+    if (demoBusy) return
+    setDemoBusy(true)
+    setDemoError(null)
+    try {
+      const r = await api<User & { retro_id: string }>('/api/demo', { method: 'POST' })
+      setDemoRetro(`/retro/${r.retro_id}`)
+      setUser(r)
+    } catch (err) {
+      setDemoError(err instanceof Error ? err.message : String(err))
+      setDemoBusy(false)
     }
   }
 
@@ -61,6 +79,13 @@ export function AuthPage({ mode }: { mode: 'login' | 'signup' }) {
         <Mark />
         <h1>Retros your team actually finishes</h1>
         <p className="muted">Write privately, group together, vote, and leave with action items. Live, for everyone on the call.</p>
+        <div className="demo-cta">
+          <button className="primary" onClick={() => void tryDemo()} disabled={demoBusy}>
+            {demoBusy ? 'Setting up your retro…' : 'Try the demo'}
+          </button>
+          <span className="muted small">No signup. You get a private retro with two simulated teammates. It's deleted after a day.</span>
+          {demoError && <span className="error small">{demoError}</span>}
+        </div>
       </div>
       <form className="card auth-card" onSubmit={submit}>
         <h2>{mode === 'signup' ? 'Create an account' : 'Log in'}</h2>

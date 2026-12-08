@@ -44,7 +44,11 @@ fly scale count 2          # first deploy only: two machines, so a deploy or a c
 fly status                 # both machines "started", health check passing
 ```
 
-## Seed the demo accounts
+## The demo
+
+Nothing to do: the **Try the demo** button on the login page builds a private sandbox per visitor (README, "Try the demo"). Expired sandboxes are deleted every 10 minutes by whichever worker gets there first. Link the app's root URL from anywhere; a visitor lands on the login page and is one click from a live retro.
+
+### Optional: shared demo accounts
 
 The seed creates `demo_alex`, `demo_sam` and `demo_kai`, and one retro in each phase. Sprint 14 carries over Sprint 13's unfinished action items. It runs against the public URL like any client: it doesn't need database access, and it's safe to run again.
 
@@ -59,7 +63,7 @@ Signup is open, so visitors can also make their own accounts. To reset the demo,
 ## Check it
 
 1. `https://<app-name>.fly.dev/api/health` returns `{"ok":true}`.
-2. Log in as `demo_alex` in one browser and `demo_sam` in a private window. Open "Sprint 15 retro (writing now)": each sees only their own note text until the facilitator advances to group.
+2. Click **Try the demo**. You land in "Sprint 14 retro" with two teammates online; within about 20 s three "Someone is writing…" notes appear per teammate. Start Group: their text shows, and one of them groups two notes into "Flaky CI".
 3. `fly logs`: no `ERROR` lines. Each worker logs its listener connecting.
 
 ## Settings
@@ -71,6 +75,10 @@ Signup is open, so visitors can also make their own accounts. To reset the demo,
 | `COOKIE_SECURE` | image | `1` | Session cookie is `Secure` (HTTPS only) |
 | `WEB_CONCURRENCY` | image / `fly.toml` | `2` | uvicorn workers per machine |
 | `AUTH_RATE_PER_MINUTE` | `fly.toml` | `20` | Signup + login attempts per client IP, per worker; `0` turns it off |
+| `DEMO_ENABLED` | optional | `1` | `0` turns sandboxes off (the button then shows "Not found") |
+| `DEMO_RATE_PER_MINUTE` | optional | `3` | New sandboxes per client IP, per worker; `0` turns it off |
+| `DEMO_MAX_SANDBOXES` | optional | `500` | Live guest accounts at once; past this, new demos get a 503 |
+| `DEMO_TTL_HOURS` | optional | `24` | How long a sandbox lives |
 | `FANOUT_POLL_SECONDS` | optional | `2.0` | Safety poll of the op log if a NOTIFY is ever missed |
 | `STATIC_DIR` | image | `/srv/static` | The built SPA; unset in development (Vite serves it) |
 
