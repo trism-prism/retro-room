@@ -74,7 +74,7 @@ M6. A phase change committed on A → clients on B get the per-recipient snapsho
 U1. Undo is compare-and-set: if anyone else changed the entity since the op being undone, undo is refused with `conflict` and nothing changes. The refused step is consumed.
 U2. Undo then redo round-trips (create ↔ delete, edit ↔ edit back, move ↔ move back), each as a normal op with its own seq.
 U3. Undo of an op whose phase has passed → `phase_closed`, nothing persisted.
-U4. The same user sends undo from two tabs at once → exactly one step is undone (the member's undo cursor is row-locked).
+U4. The same user sends undo from two tabs at once → each undo takes a different step, and no step is ever undone twice (undo serializes on the board lock like every op).
 U5. Undo of a move whose original group has since dissolved → `target_gone`.
 U6. Undo/redo of votes go through the normal budget check (C4 still holds).
 U7. A new ordinary op clears the user's redo chain. Facilitator controls (phase, budget, timer, handoff) are not undoable.

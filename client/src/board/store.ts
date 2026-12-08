@@ -20,6 +20,7 @@ import type {
   PresenceUser,
   ServerFrame,
   SnapshotFrame,
+  UndoState,
 } from '../types.ts'
 import { uuid } from '../uuid.ts'
 
@@ -53,6 +54,8 @@ export interface View {
   offsetMs: number
   /** Entity ids whose optimistic change was just rejected, for the snap-back animation. */
   rolledBack: Record<string, number>
+  /** My undo/redo availability on this board. Private per user, so it arrives outside the seq stream. */
+  undo: UndoState
 }
 
 type Apply = (s: BoardState) => BoardState
@@ -106,7 +109,10 @@ export function applyChanges(s: BoardState, c: Changes): BoardState {
   if (c.my_votes) next.myVotes = c.my_votes
   if (c.action_items) {
     next.actionItems = { ...s.actionItems }
-    for (const a of c.action_items) next.actionItems[a.id] = a
+    for (const a of c.action_items) {
+      if ('deleted' in a) delete next.actionItems[a.id] // an undone action.create (EDGE U2)
+      else next.actionItems[a.id] = a
+    }
   }
   return next
 }
@@ -126,7 +132,15 @@ export class BoardStore {
   private stopped = false
   private pingSentAt = 0
   private listeners = new Set<() => void>()
-  private view: View = { state: null, status: 'connecting', presence: [], notices: [], offsetMs: 0, rolledBack: {} }
+  private view: View = {
+    state: null,
+    status: 'connecting',
+    presence: [],
+    notices: [],
+    offsetMs: 0,
+    rolledBack: {},
+    undo: { undo: 0, redo: 0 },
+  }
 
   constructor(boardId: string) {
     this.boardId = boardId
@@ -221,6 +235,8 @@ export class BoardStore {
         return this.settle(f.op_id)
       case 'presence':
         return this.emit({ presence: f.users })
+      case 'undo_state':
+        return this.emit({ undo: { undo: f.undo, redo: f.redo } })
       case 'pong': {
         // NTP-style: assume the server read its clock halfway through the round trip (EDGE T1).
         const now = Date.now()

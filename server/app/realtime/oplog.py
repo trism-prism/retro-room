@@ -28,23 +28,23 @@ CHANNEL = "board_ops"
 FETCH_LIMIT = 500
 
 
-def _enc(o: Any) -> Any:
+def encode_value(o: Any) -> Any:
     if isinstance(o, UUID):
         return {"$u": str(o)}
     if isinstance(o, datetime):
         return {"$t": o.isoformat()}
     if isinstance(o, asyncpg.Record):
-        return {k: _enc(v) for k, v in o.items()}
+        return {k: encode_value(v) for k, v in o.items()}
     if isinstance(o, dict):
-        return {str(k): _enc(v) for k, v in o.items()}
+        return {str(k): encode_value(v) for k, v in o.items()}
     if isinstance(o, list | tuple):
-        return [_enc(v) for v in o]
+        return [encode_value(v) for v in o]
     if o is None or isinstance(o, str | int | float | bool):
         return o
     return str(o)  # citext and friends arrive as str subclasses; anything else is a bug the tests would catch
 
 
-def _hook(d: dict) -> Any:
+def json_hook(d: dict) -> Any:
     if len(d) == 1:
         if "$u" in d:
             return UUID(d["$u"])
@@ -59,22 +59,22 @@ def encode_result(result: OpResult) -> str:
         {
             "kind": result.kind,
             "phase": result.phase,
-            "notes": _enc(result.notes),
-            "groups": _enc(result.groups),
-            "board": _enc(result.board),
-            "members": _enc(result.members),
-            "action_items": _enc(result.action_items),
-            "votes_by_user": [[_enc(u), _enc(rows)] for u, rows in result.votes_by_user.items()],
+            "notes": encode_value(result.notes),
+            "groups": encode_value(result.groups),
+            "board": encode_value(result.board),
+            "members": encode_value(result.members),
+            "action_items": encode_value(result.action_items),
+            "votes_by_user": [[encode_value(u), encode_value(rows)] for u, rows in result.votes_by_user.items()],
             "state": None
             if state is None
             else {
-                "board": _enc(state.board),
-                "members": _enc(state.members),
-                "notes": _enc(state.notes),
-                "groups": _enc(state.groups),
-                "votes": _enc(state.votes),
-                "action_items": _enc(state.action_items),
-                "server_now": _enc(state.server_now),
+                "board": encode_value(state.board),
+                "members": encode_value(state.members),
+                "notes": encode_value(state.notes),
+                "groups": encode_value(state.groups),
+                "votes": encode_value(state.votes),
+                "action_items": encode_value(state.action_items),
+                "server_now": encode_value(state.server_now),
             },
         },
         allow_nan=False,
@@ -82,7 +82,7 @@ def encode_result(result: OpResult) -> str:
 
 
 def decode_result(board_id: UUID, seq: int, op_id: UUID | None, payload: str) -> OpResult:
-    d = json.loads(payload, object_hook=_hook)
+    d = json.loads(payload, object_hook=json_hook)
     s = d["state"]
     return OpResult(
         board_id=board_id,

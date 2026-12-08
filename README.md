@@ -96,6 +96,7 @@ Handshake: `GET /ws?board=<uuid>` with the session cookie. The Origin allow-list
 | `facilitator.set` | `user_id` (a member) | any | facilitator |
 | `action.create` | `action_id`, `text` (1–280), `owner_id?` | discuss | anyone |
 | `action.update` | `action_id`, `text?`, `owner_id?` (null clears it), `done?` | discuss; closed: `done` only | anyone |
+| `undo` / `redo` | (none) | the phase of the op being undone | anyone (own changes only) |
 | `resync` | (none) | any | anyone |
 | `ping` | (none) | any | anyone |
 
@@ -105,10 +106,11 @@ Handshake: `GET /ws?board=<uuid>` with the session cookie. The Origin allow-list
 |---|---|---|
 | `snapshot` | `seq`, `server_now`, `me`, `board`, `members`, `notes`, `groups`, `my_votes`, `vote_totals` (null before discuss), `action_items`, `presence`, `op_id?` | first frame, after `resync`, and as the broadcast for every phase change |
 | `op` | `seq`, `kind`, `changes: {notes?, groups?, board?, members?, action_items?, my_votes?}`, `op_id?` (sender's socket only) | each committed op, filtered per recipient |
-| `error` | `op_id?`, `code`, `detail`, `current?` (filtered like everything else) | to the sender only. Codes: `bad_frame`, `too_large`, `invalid`, `not_found`, `forbidden`, `phase_closed`, `conflict`, `gone`, `target_gone`, `budget_exhausted`, `no_vote`, `limit`, `internal` |
+| `error` | `op_id?`, `code`, `detail`, `current?` (filtered like everything else) | to the sender only. Codes: `bad_frame`, `too_large`, `invalid`, `not_found`, `forbidden`, `phase_closed`, `conflict`, `gone`, `target_gone`, `budget_exhausted`, `no_vote`, `limit`, `empty` (nothing to undo/redo), `internal` |
 | `ack` | `op_id`, `current?` | a retry of something already applied (same note id, same vote `op_id`); nothing changes and no seq is used |
 | `presence` | `users: [{user_id, tabs}]` | on every join and leave |
 | `pong` | `server_now` | reply to `ping` (the client measures clock offset with it) |
+| `undo_state` | `undo`, `redo` (step counts) | after join and after each of your own undoable ops; private, so outside the seq stream |
 
 Close codes: `1008` no access · `4001` logged out (that session's sockets close) · `1013` too slow (queue full or send timeout) · `1012` server restarting.
 
@@ -122,14 +124,15 @@ Close codes: `1008` no access · `4001` logged out (that session's sockets close
 - **Per-recipient filtering at the edge.** Results hold raw rows, and rendering happens per socket in one place. There is no "public" serialization of a note that could leak during `write`, including group titles (which default to a note's text) and error payloads.
 - **Accept-then-close on auth failure** (see the protocol section), and **logout closes that session's sockets**, the gap the reference implementation left open.
 - **Fan-out through an op log, not through NOTIFY payloads.** A NOTIFY payload is capped at 8 KB and is lost if a listener is disconnected when it fires. Keeping the notification as a bare `board:seq` doorbell and the data in a table makes catch-up after any blip a plain `seq > last` read, and gives every worker exactly the same input to render from. The cost is one extra insert per op and a table that grows with the board's history. The same log is what per-user undo builds on.
+- **Undo is compare-and-set, and runs as a normal op.** Each undoable op records an `undo` and a `redo` spec: the inverse op plus a precondition on what the entity must still look like (the note's text, its place, the group's title, the action item's fields). Preconditions compare values, not version numbers, because undo and redo bump versions themselves. If anyone else changed the entity since, the undo is refused and that step is dropped, so it can never overwrite a teammate's later change. When it does apply, it goes through the same handlers, so phase gates, the vote budget and tombstones still hold. Facilitator controls aren't undoable: going back a phase is already its own op.
 - **Presence in a table with heartbeats.** Sockets of one user can sit on different workers, so tab counts are aggregated in SQL. A worker that dies without cleaning up stops heartbeating, and its rows stop counting after 30 s.
 - **The sender yields between frames.** Delivering a burst synchronously would fill even a fast client's queue. Yielding lets each writer drain, so only consumers that are actually slow overflow (a test caught this).
 
 ## How it was verified
 
-- **Server: 56 pytest cases over real sockets** against real uvicorn instances and a separate database, so concurrent clients genuinely race on the row locks. The multi-worker tests run a second server whose safety poll is 30 s, so anything it delivers within a test came through LISTEN/NOTIFY or the reconnect catch-up. A few unit tests drive the room sender directly with fake sockets (ordering, gap skip, slow consumers).
-- **Client: 12 `node --test` cases** for the sync store (seq ordering, gap → resync, optimistic confirm and rollback, reconnect), the timer math and the API client. They use Node's built-in runner and type stripping, so no test framework is added.
-- **Mutation checks:** each of the five phase-1 guard tests (W1, C4, C6, P1, C3) fails when its guarding line is removed, and the simulator's leak check fails when the placeholder branch in `present_note` is disabled. Removing the NOTIFY makes M2 and M6 fail; removing the reconnect catch-up makes M3 fail.
+- **Server: 64 pytest cases over real sockets** against real uvicorn instances and a separate database, so concurrent clients genuinely race on the row locks. The multi-worker tests run a second server whose safety poll is 30 s, so anything it delivers within a test came through LISTEN/NOTIFY or the reconnect catch-up. A few unit tests drive the room sender directly with fake sockets (ordering, gap skip, slow consumers).
+- **Client: 13 `node --test` cases** for the sync store (seq ordering, gap → resync, optimistic confirm and rollback, reconnect), the timer math and the API client. They use Node's built-in runner and type stripping, so no test framework is added.
+- **Mutation checks:** each of the five phase-1 guard tests (W1, C4, C6, P1, C3) fails when its guarding line is removed, and the simulator's leak check fails when the placeholder branch in `present_note` is disabled. Removing the NOTIFY makes M2 and M6 fail; removing the reconnect catch-up makes M3 fail; removing the undo precondition makes U1 fail.
 - **`scripts/simulate.py --users 8 --seconds 60 --restart --workers 2`**: 8 clients spread over two worker processes, one of which is killed and restarted mid-run. Three consecutive passes; one of them:
 
 ```
@@ -217,10 +220,18 @@ Every ID in [`docs/EDGE_CASES.md`](docs/EDGE_CASES.md), with the test that cover
 | M4 | `test_multiworker.py::test_m4_presence_spans_workers_and_ignores_dead_workers` |
 | M5 | `test_multiworker.py::test_m5_logout_on_a_closes_that_sessions_sockets_on_b` |
 | M6 | `test_multiworker.py::test_m6_phase_snapshot_on_b_matches_a_and_never_leaks_write_text` |
+| U1 | `test_undo.py::test_u1_undo_is_refused_when_someone_else_changed_it_and_the_step_is_consumed` |
+| U2 | `test_undo.py::test_u2_undo_and_redo_round_trip_and_reach_other_workers`, `::test_action_items_undo_and_redo`; `store.test.ts` "U2/U7: undo has no optimistic effect…" |
+| U3 | `test_undo.py::test_u3_undo_after_the_phase_moved_on_is_phase_closed` |
+| U4 | `test_undo.py::test_u4_concurrent_undos_from_two_tabs_never_undo_a_step_twice` |
+| U5 | `test_undo.py::test_u5_undo_of_a_move_whose_group_dissolved_is_target_gone` |
+| U6 | `test_undo.py::test_u6_vote_undo_and_redo_go_through_the_budget`; simulate check 3 with undo traffic |
+| U7 | `test_undo.py::test_u7_a_new_op_clears_redo_and_facilitator_controls_are_not_undoable` |
 
 ## Known limitations
 
 - **The op log grows with each board's history** (one row per op; a phase change row carries the board's full state). That's fine at ≤500 notes per board, but there's no pruning yet.
+- **Undo availability is per worker.** The undo/redo counts are pushed to your tabs on the same worker; a tab on another worker catches up on its next op or reconnect. The undo itself works from any tab.
 - **A crashed worker's presence lingers for up to 30 s** (until its heartbeat expires). A clean shutdown removes it immediately.
 - **The board row lock is the per-board throughput ceiling.** It's right for 2–8 people; it isn't for hundreds of writers on one board.
 - **No browser-automation test suite.** The UI-only parts of I1 (buttons disabled while a request is in flight), F3 (loading/error states, the status pill) and W5's abandoned-drag rule were verified by hand in two browsers, not by an automated test.
@@ -239,11 +250,12 @@ Suggested reading order:
 2. `server/app/realtime/ops.py`: `bump_seq` and `run_op` (the only write entry), then `vote_add`, `note_move` and `phase_set`.
 3. `server/app/realtime/presenter.py`: `present_note`, the single visibility decision.
 4. `server/app/realtime/oplog.py` and `fanout.py`: how a committed op reaches every worker.
-5. `server/app/realtime/rooms.py`: the seq-ordered sender reading the log, the per-socket queues, snapshots under the delivery lock, presence across workers.
-6. `server/app/realtime/endpoint.py`: the handshake, frame validation and error mapping.
-7. `client/src/board/store.ts`: the client half (ordering, gap buffer, pending ops, reconnect).
-8. `client/src/board/actions.ts`: each op's optimistic effect.
-9. `server/tests/` and `scripts/simulate.py`: the evidence.
+5. `server/app/realtime/undo.py`: undo specs, the compare-and-set preconditions, and why a refused step is consumed.
+6. `server/app/realtime/rooms.py`: the seq-ordered sender reading the log, the per-socket queues, snapshots under the delivery lock, presence across workers.
+7. `server/app/realtime/endpoint.py`: the handshake, frame validation and error mapping.
+8. `client/src/board/store.ts`: the client half (ordering, gap buffer, pending ops, reconnect).
+9. `client/src/board/actions.ts`: each op's optimistic effect.
+10. `server/tests/` and `scripts/simulate.py`: the evidence.
 
 ## Dependencies beyond the fixed stack
 

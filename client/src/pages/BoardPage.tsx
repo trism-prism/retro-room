@@ -5,7 +5,7 @@ import { makeActions } from '../board/actions'
 import { Columns } from '../board/Columns'
 import { BoardContext, type BoardCtx } from '../board/context'
 import { Discuss } from '../board/Discuss'
-import { FacilitatorTools, Invite, PhaseBar, Presence, Timer } from '../board/Header'
+import { FacilitatorTools, Invite, PhaseBar, Presence, Timer, UndoControls } from '../board/Header'
 import { BoardStore, type Status } from '../board/store'
 
 const PILL_TEXT: Record<Status, string> = {
@@ -96,7 +96,10 @@ export function BoardPage() {
               <h1>{state.board.title}</h1>
               <StatusPill status={view.status} />
             </span>
-            <Timer />
+            <span className="row">
+              <UndoControls />
+              <Timer />
+            </span>
           </div>
           <PhaseBar />
           <div className="row space wrap">

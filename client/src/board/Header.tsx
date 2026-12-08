@@ -222,3 +222,51 @@ export function FacilitatorTools() {
     </div>
   )
 }
+
+/** Undo/redo of my own changes (EDGE U1-U7). Ctrl/Cmd+Z, Shift+Ctrl/Cmd+Z or Ctrl+Y; text fields keep their
+ * native undo. Enabled from the server-reported depth, since the server decides what can still be undone. */
+export function UndoControls() {
+  const { actions, online, view } = useBoard()
+  const { undo, redo } = view.undo
+
+  useEffect(() => {
+    if (!online) return
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return
+      const key = e.key.toLowerCase()
+      const isRedo = (key === 'z' && e.shiftKey) || (key === 'y' && !e.shiftKey)
+      const isUndo = key === 'z' && !e.shiftKey
+      if (!isUndo && !isRedo) return
+      const t = e.target as HTMLElement | null
+      if (t && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName))) return
+      e.preventDefault()
+      if (isUndo && undo > 0) actions.undo()
+      if (isRedo && redo > 0) actions.redo()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [online, undo, redo, actions])
+
+  return (
+    <span className="row undo-controls">
+      <button
+        className="small"
+        disabled={!online || undo === 0}
+        onClick={() => actions.undo()}
+        title="Undo your last change (Ctrl+Z)"
+        aria-label="Undo"
+      >
+        ↶ Undo
+      </button>
+      <button
+        className="small"
+        disabled={!online || redo === 0}
+        onClick={() => actions.redo()}
+        title="Redo (Ctrl+Shift+Z)"
+        aria-label="Redo"
+      >
+        ↷ Redo
+      </button>
+    </span>
+  )
+}

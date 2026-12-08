@@ -17,6 +17,7 @@ from starlette.websockets import WebSocketDisconnect
 from ..auth import COOKIE_NAME, CurrentUser, user_from_token
 from ..jsonutil import BadJSON, loads_strict
 from . import protocol as p
+from . import undo
 from .ops import Ctx, Duplicate, OpError, run_op
 from .rooms import CLOSE_POLICY, Connection, Hub, Room
 
@@ -60,6 +61,7 @@ async def ws_endpoint(ws: WebSocket) -> None:
     if room is None:
         await ws.close(CLOSE_POLICY)
         return
+    conn.enqueue({"type": "undo_state", **await undo.depth(ws.app.state.pool, board_id, user.id)})
     reader = asyncio.create_task(_receive_loop(ws, conn, room, board_id))
     writer = asyncio.create_task(conn.writer())
     killed = asyncio.create_task(conn.killed.wait())
@@ -134,6 +136,19 @@ def _op_id_of(data: object) -> UUID | None:
 
 
 async def _handle_op(pool: asyncpg.Pool, hub: Hub, conn: Connection, board_id: UUID, frame: object) -> None:
+    await _run_frame(pool, hub, conn, board_id, frame)
+    kind = getattr(frame, "type", "")
+    if kind in undo.UNDOABLE or kind in ("undo", "redo"):
+        # Undo/redo availability is private per-user state, not board state: no seq, sent to this user's
+        # sockets on this worker. Tabs on other workers refresh it on their next op or reconnect.
+        frame_out = {"type": "undo_state", **await undo.depth(pool, board_id, conn.user_id)}
+        room = hub.rooms.get(board_id)
+        for c in list(room.conns) if room else [conn]:
+            if c.user_id == conn.user_id:
+                c.enqueue(frame_out)
+
+
+async def _run_frame(pool: asyncpg.Pool, hub: Hub, conn: Connection, board_id: UUID, frame: object) -> None:
     op_id: UUID = getattr(frame, "op_id", None) or uuid4()
     ctx = Ctx(board_id=board_id, user_id=conn.user_id, op_id=op_id)
     started = time.perf_counter()

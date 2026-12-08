@@ -115,6 +115,14 @@ class ActionUpdate(_Op):
     done: bool | None = None
 
 
+class Undo(_Op):
+    type: Literal["undo"]  # EDGE U1-U7: undo this user's latest undoable op on this board
+
+
+class Redo(_Op):
+    type: Literal["redo"]
+
+
 class Resync(_Frame):
     type: Literal["resync"]
 
@@ -125,7 +133,8 @@ class Ping(_Frame):
 
 Inbound = Annotated[
     NoteCreate | NoteEdit | NoteMove | NoteDelete | GroupRename | VoteAdd | VoteRemove | PhaseSet | BudgetSet
-    | TimerStart | TimerExtend | TimerCancel | FacilitatorSet | ActionCreate | ActionUpdate | Resync | Ping,
+    | TimerStart | TimerExtend | TimerCancel | FacilitatorSet | ActionCreate | ActionUpdate | Undo | Redo | Resync
+    | Ping,
     Field(discriminator="type"),
 ]
 

@@ -25,7 +25,10 @@ ADMIN_URL = os.environ.get("TEST_ADMIN_DATABASE_URL", "postgresql://retro:retro@
 TEST_DB = os.environ.get("TEST_DATABASE_NAME", "retro_test")
 TEST_URL = urlunparse(urlparse(ADMIN_URL)._replace(path=f"/{TEST_DB}"))
 
-TABLES = "presence, board_ops, applied_ops, votes, action_items, notes, groups, board_members, boards, sessions, users"
+TABLES = (
+    "undo_steps, presence, board_ops, applied_ops, votes, action_items, "
+    "notes, groups, board_members, boards, sessions, users"
+)
 
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:

@@ -66,6 +66,8 @@ def present_member(m: Row) -> dict:
 
 
 def present_action(a: Row) -> dict:
+    if a.get("deleted"):
+        return {"id": a["id"], "deleted": True}  # an undone action.create (EDGE U2)
     return {
         "id": a["id"],
         "text": a["text"],

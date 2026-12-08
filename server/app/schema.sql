@@ -125,3 +125,20 @@ CREATE TABLE IF NOT EXISTS presence (
 );
 CREATE INDEX IF NOT EXISTS presence_board_idx ON presence(board_id);
 CREATE INDEX IF NOT EXISTS presence_worker_idx ON presence(worker_id);
+
+-- Undo (phase 3, EDGE U1-U7). Action items get a tombstone so `action.create` can be undone and redone.
+ALTER TABLE action_items ADD COLUMN IF NOT EXISTS deleted boolean NOT NULL DEFAULT false;
+
+-- Each member's undo history on a board: `undo`/`redo` are op specs with a compare-and-set precondition
+-- (realtime/undo.py). Rows with undone = false form the undo stack; undone = true rows form the redo chain.
+CREATE TABLE IF NOT EXISTS undo_steps (
+    id         bigserial PRIMARY KEY,
+    board_id   uuid NOT NULL,
+    user_id    uuid NOT NULL,
+    undo       jsonb NOT NULL,
+    redo       jsonb NOT NULL,
+    undone     boolean NOT NULL DEFAULT false,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    FOREIGN KEY (board_id, user_id) REFERENCES board_members(board_id, user_id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS undo_steps_member_idx ON undo_steps(board_id, user_id, id);

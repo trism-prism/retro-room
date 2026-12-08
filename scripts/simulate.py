@@ -237,7 +237,10 @@ class SimClient:
                 else:
                     self.state["groups"][g["id"]] = g
             for a in c.get("action_items", []):
-                self.state["action_items"][a["id"]] = a
+                if a.get("deleted"):  # an undone action.create (EDGE U2)
+                    self.state["action_items"].pop(a["id"], None)
+                else:
+                    self.state["action_items"][a["id"]] = a
             if "board" in c:
                 self.state["board"] = c["board"]
             if "members" in c:
@@ -290,6 +293,11 @@ class SimClient:
         notes = self.state["notes"]
         mine = [n for n in notes.values() if n["author_id"] == self.id]
         r = self.rng.random()
+        if phase != "closed" and self.rng.random() < 0.08:
+            # Undo/redo mixed into every phase (EDGE U1-U7): many are refused (conflict, phase_closed,
+            # target_gone, empty), and none of that may break convergence.
+            await self.send("undo" if self.rng.random() < 0.7 else "redo")
+            return
         if phase == "write":
             if r < 0.6 or not mine:
                 await self.send("note.create", note_id=str(uuid.uuid4()), column_key=self.rng.choice(COLUMNS),
@@ -372,7 +380,7 @@ async def db_view(db_url: str, board: str) -> tuple[dict, list[str]]:
         groups = await conn.fetch("SELECT * FROM groups WHERE board_id = $1 AND NOT deleted", b["id"])
         votes = await conn.fetch("SELECT * FROM votes WHERE board_id = $1", b["id"])
         members = await conn.fetch("SELECT user_id, votes_used FROM board_members WHERE board_id = $1", b["id"])
-        actions = await conn.fetch("SELECT * FROM action_items WHERE board_id = $1", b["id"])
+        actions = await conn.fetch("SELECT * FROM action_items WHERE board_id = $1 AND NOT deleted", b["id"])
         per_user: Counter = Counter()
         for v in votes:
             per_user[v["user_id"]] += v["count"]

@@ -118,3 +118,30 @@ test('P2: a phase-change snapshot at the next seq replaces state and confirms my
   assert.equal(s.board.phase, 'group')
   assert.equal(s.notes.o!.text, 'revealed')
 })
+
+test('U2/U7: undo has no optimistic effect, its result arrives as an op, and it is never resent', () => {
+  const ws = open(1, { notes: [note('n1', 'one')] })
+  ws.deliver({ type: 'undo_state', undo: 1, redo: 0 })
+  assert.deepEqual(store.getView().undo, { undo: 1, redo: 0 })
+  store.send('undo', {})
+  assert.ok(store.getView().state!.notes.n1, 'nothing changes until the server answers')
+  const sent = ws.sent.find((f) => f.type === 'undo')!
+  ws.deliver({ type: 'op', seq: 2, kind: 'undo', op_id: sent.op_id, changes: { notes: [{ id: 'n1', deleted: true }] } })
+  ws.deliver({ type: 'undo_state', undo: 0, redo: 1 })
+  assert.equal(store.getView().state!.notes.n1, undefined)
+  assert.deepEqual(store.getView().undo, { undo: 0, redo: 1 })
+  // An undone action.create arrives as a tombstone and disappears.
+  ws.deliver({
+    type: 'op', seq: 3, kind: 'action.create',
+    changes: { action_items: [{ id: 'a1', text: 't', owner_id: null, done: false, created_by: 'me', created_at: '' }] },
+  })
+  ws.deliver({ type: 'op', seq: 4, kind: 'undo', changes: { action_items: [{ id: 'a1', deleted: true }] } })
+  assert.equal(store.getView().state!.actionItems.a1, undefined)
+  // In flight when the socket drops: not resent (the server may already have applied it).
+  store.send('redo', {})
+  ws.drop(1006)
+  mock.timers.tick(10_000)
+  const ws2 = FakeSocket.last()
+  ws2.deliver(snapshot(9))
+  assert.deepEqual(ws2.sent.map((f) => f.type), [])
+})
