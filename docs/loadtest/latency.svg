@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 420" width="720" height="420" class="root" role="img" aria-labelledby="t d">
+<style>
+  .root { --surface:#ffffff; --text:#191919; --muted:#666666; --grid:#e6e6e6; --axis:#bdbdbd;
+          --s1:#257de0; --s2:#f47230; --s3:#00b894; }
+  @media (prefers-color-scheme: dark) {
+    .root { --surface:#191919; --text:#efefef; --muted:#9c9c9c; --grid:#2e2e2e; --axis:#555555;
+            --s1:#338ced; --s2:#e76624; --s3:#00a888; }
+  }
+  text { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; fill: var(--text); }
+  .muted { fill: var(--muted); font-size: 12px; }
+  .title { font-size: 16px; font-weight: 600; }
+  .label { font-size: 12px; }
+  .grid { stroke: var(--grid); stroke-width: 1; }
+  .axis { stroke: var(--axis); stroke-width: 1; }
+  .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .whisker { stroke-width: 1.5; stroke-linecap: round; }
+  .dot { stroke: var(--surface); stroke-width: 2; }
+</style>
+<title id="t">p99 round trip vs offered load, one board</title><desc id="d">8 sockets, open-loop note.move. Dot: median of 3 runs of 10 s; whisker: their min and max.</desc>
+<rect width="720" height="420" fill="var(--surface)"/>
+<text x="64" y="24" class="title">p99 round trip vs offered load, one board</text>
+<text x="64" y="42" class="muted">8 sockets, open-loop note.move. Dot: median of 3 runs of 10 s; whisker: their min and max.</text>
+<line class="grid" x1="64" x2="530" y1="368.0" y2="368.0"/>
+<text x="56" y="372.0" class="muted" text-anchor="end">20</text>
+<line class="grid" x1="64" x2="530" y1="323.2" y2="323.2"/>
+<text x="56" y="327.2" class="muted" text-anchor="end">50</text>
+<line class="grid" x1="64" x2="530" y1="289.3" y2="289.3"/>
+<text x="56" y="293.3" class="muted" text-anchor="end">100</text>
+<line class="grid" x1="64" x2="530" y1="255.4" y2="255.4"/>
+<text x="56" y="259.4" class="muted" text-anchor="end">200</text>
+<line class="grid" x1="64" x2="530" y1="210.5" y2="210.5"/>
+<text x="56" y="214.5" class="muted" text-anchor="end">500</text>
+<line class="grid" x1="64" x2="530" y1="176.6" y2="176.6"/>
+<text x="56" y="180.6" class="muted" text-anchor="end">1,000</text>
+<line class="grid" x1="64" x2="530" y1="142.7" y2="142.7"/>
+<text x="56" y="146.7" class="muted" text-anchor="end">2,000</text>
+<line class="grid" x1="64" x2="530" y1="97.9" y2="97.9"/>
+<text x="56" y="101.9" class="muted" text-anchor="end">5,000</text>
+<line class="grid" x1="64" x2="530" y1="64.0" y2="64.0"/>
+<text x="56" y="68.0" class="muted" text-anchor="end">10,000</text>
+<text x="14" y="216.0" class="muted" text-anchor="middle" transform="rotate(-90 14 216.0)">p99 round trip, ms (log scale)</text>
+<text x="98.7" y="386" class="muted" text-anchor="middle">10</text>
+<text x="206.5" y="386" class="muted" text-anchor="middle">20</text>
+<text x="269.6" y="386" class="muted" text-anchor="middle">30</text>
+<text x="314.4" y="386" class="muted" text-anchor="middle">40</text>
+<text x="349.1" y="386" class="muted" text-anchor="middle">50</text>
+<text x="389.9" y="386" class="muted" text-anchor="middle">65</text>
+<text x="422.2" y="386" class="muted" text-anchor="middle">80</text>
+<text x="456.9" y="386" class="muted" text-anchor="middle">100</text>
+<text x="491.6" y="386" class="muted" text-anchor="middle">125</text>
+<text x="520.0" y="386" class="muted" text-anchor="middle">150</text>
+<line class="axis" x1="64" x2="530" y1="368" y2="368"/>
+<text x="297.0" y="408" class="muted" text-anchor="middle">offered load, ops/s on one board (log scale)</text>
+<line class="whisker" x1="94.7" x2="94.7" y1="306.7" y2="293.2" stroke="var(--s1)"/>
+<line class="whisker" x1="202.5" x2="202.5" y1="283.7" y2="273.7" stroke="var(--s1)"/>
+<line class="whisker" x1="265.6" x2="265.6" y1="277.7" y2="204.1" stroke="var(--s1)"/>
+<line class="whisker" x1="310.4" x2="310.4" y1="171.2" y2="113.3" stroke="var(--s1)"/>
+<path class="line" d="M98.7,302.4 L206.5,280.0 L269.6,261.9 L314.4,122.4" stroke="var(--s1)"/>
+<circle class="dot" cx="98.7" cy="302.4" r="4" fill="var(--s1)"/>
+<circle class="dot" cx="206.5" cy="280.0" r="4" fill="var(--s1)"/>
+<circle class="dot" cx="269.6" cy="261.9" r="4" fill="var(--s1)"/>
+<circle class="dot" cx="314.4" cy="122.4" r="4" fill="var(--s1)"/>
+<line class="whisker" x1="98.7" x2="98.7" y1="308.4" y2="259.9" stroke="var(--s2)"/>
+<line class="whisker" x1="206.5" x2="206.5" y1="271.7" y2="266.0" stroke="var(--s2)"/>
+<line class="whisker" x1="269.6" x2="269.6" y1="258.4" y2="245.8" stroke="var(--s2)"/>
+<line class="whisker" x1="314.4" x2="314.4" y1="172.2" y2="95.7" stroke="var(--s2)"/>
+<path class="line" d="M98.7,293.8 L206.5,271.4 L269.6,255.4 L314.4,108.0" stroke="var(--s2)"/>
+<circle class="dot" cx="98.7" cy="293.8" r="4" fill="var(--s2)"/>
+<circle class="dot" cx="206.5" cy="271.4" r="4" fill="var(--s2)"/>
+<circle class="dot" cx="269.6" cy="255.4" r="4" fill="var(--s2)"/>
+<circle class="dot" cx="314.4" cy="108.0" r="4" fill="var(--s2)"/>
+<line class="whisker" x1="102.7" x2="102.7" y1="332.1" y2="310.4" stroke="var(--s3)"/>
+<line class="whisker" x1="210.5" x2="210.5" y1="321.4" y2="285.1" stroke="var(--s3)"/>
+<line class="whisker" x1="273.6" x2="273.6" y1="303.0" y2="280.0" stroke="var(--s3)"/>
+<line class="whisker" x1="318.4" x2="318.4" y1="290.8" y2="282.5" stroke="var(--s3)"/>
+<line class="whisker" x1="353.1" x2="353.1" y1="277.1" y2="230.3" stroke="var(--s3)"/>
+<line class="whisker" x1="393.9" x2="393.9" y1="265.4" y2="246.4" stroke="var(--s3)"/>
+<line class="whisker" x1="426.2" x2="426.2" y1="268.2" y2="233.6" stroke="var(--s3)"/>
+<line class="whisker" x1="460.9" x2="460.9" y1="246.7" y2="156.3" stroke="var(--s3)"/>
+<line class="whisker" x1="495.6" x2="495.6" y1="211.6" y2="173.3" stroke="var(--s3)"/>
+<line class="whisker" x1="524.0" x2="524.0" y1="120.1" y2="81.2" stroke="var(--s3)"/>
+<path class="line" d="M98.7,315.9 L206.5,308.5 L269.6,292.6 L314.4,285.9 L349.1,244.6 L389.9,251.8 L422.2,234.4 L456.9,231.4 L491.6,192.0 L520.0,91.0" stroke="var(--s3)"/>
+<circle class="dot" cx="98.7" cy="315.9" r="4" fill="var(--s3)"/>
+<circle class="dot" cx="206.5" cy="308.5" r="4" fill="var(--s3)"/>
+<circle class="dot" cx="269.6" cy="292.6" r="4" fill="var(--s3)"/>
+<circle class="dot" cx="314.4" cy="285.9" r="4" fill="var(--s3)"/>
+<circle class="dot" cx="349.1" cy="244.6" r="4" fill="var(--s3)"/>
+<circle class="dot" cx="389.9" cy="251.8" r="4" fill="var(--s3)"/>
+<circle class="dot" cx="422.2" cy="234.4" r="4" fill="var(--s3)"/>
+<circle class="dot" cx="456.9" cy="231.4" r="4" fill="var(--s3)"/>
+<circle class="dot" cx="491.6" cy="192.0" r="4" fill="var(--s3)"/>
+<circle class="dot" cx="520.0" cy="91.0" r="4" fill="var(--s3)"/>
+<circle cx="544" cy="91.0" r="4" fill="var(--s3)"/>
+<text x="554" y="95.0" class="label">1 worker, async commit</text>
+<circle cx="544" cy="108.0" r="4" fill="var(--s2)"/>
+<text x="554" y="112.0" class="label">2 workers, durable commit</text>
+<circle cx="544" cy="124.0" r="4" fill="var(--s1)"/>
+<text x="554" y="128.0" class="label">1 worker, durable commit</text>
+</svg>
