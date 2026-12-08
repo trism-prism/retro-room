@@ -70,7 +70,7 @@ function SandboxBanner() {
   if (!user?.guest || !user.expires_at) return null
   const hours = Math.max(1, Math.round((Date.parse(user.expires_at) - Date.now()) / 3_600_000))
   return (
-    <div className="sandbox-banner" role="note">
+    <aside className="sandbox-banner" aria-label="About this demo">
       <span>
         <strong>Demo retro.</strong> The other two people here are simulated teammates. This retro is deleted{' '}
         {rtf.format(hours, 'hour')}.
@@ -84,7 +84,7 @@ function SandboxBanner() {
       >
         Sign up to run your own
       </button>
-    </div>
+    </aside>
   )
 }
 

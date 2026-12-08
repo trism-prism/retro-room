@@ -167,12 +167,14 @@ class Demo:
         self.cleanup_every = cleanup_every
         self.drivers: dict[UUID, asyncio.Task] = {}
         self._cleanup: asyncio.Task | None = None
+        self._closing = False
 
     def start(self) -> None:
         self.loop = asyncio.get_running_loop()
         self._cleanup = asyncio.create_task(self._cleanup_loop(), name="demo-cleanup")
 
     async def shutdown(self) -> None:
+        self._closing = True
         tasks = [t for t in [self._cleanup, *self.drivers.values()] if t is not None]
         for t in tasks:
             t.cancel()
@@ -180,41 +182,63 @@ class Demo:
 
     def on_join(self, board_id: UUID, user: CurrentUser) -> None:
         """Called when a socket joins a board. Starts the teammates if this is a guest's live sandbox retro."""
-        if not user.guest or board_id in self.drivers:
+        if user.guest:
+            self._start(board_id)
+
+    def _start(self, board_id: UUID) -> None:
+        if self._closing or board_id in self.drivers:
             return
         task = asyncio.create_task(self._drive(board_id), name=f"demo-{board_id}")
         self.drivers[board_id] = task  # claimed before any await, so two tabs can't start two drivers here
-        task.add_done_callback(lambda _: self.drivers.pop(board_id, None))
+        task.add_done_callback(lambda t: self._finished(board_id, t))
+
+    def _finished(self, board_id: UUID, task: asyncio.Task) -> None:
+        if self.drivers.get(board_id) is task:
+            del self.drivers[board_id]
+        # A reload can rejoin while this driver is stopping: that join saw it still registered and didn't start
+        # one. Only a driver that stopped because the visitor left restarts, so a finished retro can't loop.
+        if not task.cancelled() and task.exception() is None and task.result() == "left":
+            if self._visitor_here(board_id):
+                self._start(board_id)
 
     def _visitor_here(self, board_id: UUID) -> bool:
         room = self.hub.rooms.get(board_id)
         return room is not None and bool(room.conns)
 
-    async def _drive(self, board_id: UUID) -> None:
+    async def _drive(self, board_id: UUID) -> str:
+        """Returns "left" if it stopped because the visitor left this worker, "done" otherwise."""
         row = await self.pool.fetchrow("SELECT * FROM demo_boards WHERE board_id = $1", board_id)
         if row is None:
-            return
+            return "done"
+        reason = "left"
         bots: list[UUID] = list(row["bot_ids"])
         conn_ids = [uuid5(board_id, f"presence:{b}") for b in bots]
         try:
             await self._set_presence(board_id, bots, conn_ids, here=True)  # the teammates show as online
             await asyncio.sleep(self.delay)
-            deadline = asyncio.get_running_loop().time() + MAX_DRIVE_SECONDS
-            while asyncio.get_running_loop().time() < deadline and self._visitor_here(board_id):
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + MAX_DRIVE_SECONDS
+            while self._visitor_here(board_id):
+                if loop.time() >= deadline:
+                    reason = "done"
+                    break
                 try:
                     acted = await self._step(board_id, row["guest_id"], bots)
                 except (OpError, Duplicate):
                     acted = True  # someone (another driver, the visitor) got there first: look again
                 if acted is None:
+                    reason = "done"
                     break
                 await asyncio.sleep(self.delay * random.uniform(0.7, 1.3) if acted else max(self.delay, 1.0))
         except asyncio.CancelledError:
             raise
         except Exception:
             log.exception("demo teammates stopped on %s", board_id)
+            reason = "done"
         finally:
             with contextlib.suppress(Exception):
                 await self._set_presence(board_id, bots, conn_ids, here=False)
+        return reason
 
     async def _set_presence(self, board_id: UUID, bots: list[UUID], conn_ids: list[UUID], *, here: bool) -> None:
         # Rows under this worker's id: the hub heartbeat keeps them fresh, and they expire if the worker dies.

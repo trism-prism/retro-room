@@ -219,6 +219,38 @@ async def test_d4_a_teammate_driver_on_each_worker_doubles_nothing(server_a, ser
         await guest.aclose()
 
 
+async def test_d4_rejoining_while_the_teammates_stop_restarts_them(server_a, live_server, db):
+    """A reload can rejoin while the previous driver is stopping. That join sees a driver still registered and
+    starts none, so the stopping driver must restart itself. The stop is slowed down to hit the window."""
+    demo = server_a.app.state.demo
+    demo.delay = 0.02
+    real = demo._set_presence
+
+    async def slow(board_id, bots, conn_ids, *, here):
+        if not here:
+            await asyncio.sleep(0.5)  # the old driver is now "stopping"
+        await real(board_id, bots, conn_ids, here=here)
+
+    demo._set_presence = slow
+    guest, body = await start_demo(live_server)
+    rid = uuid.UUID(body["retro_id"])
+    try:
+        first = await guest.joined(str(rid))
+        bots = {m["user_id"] for m in first.frames[0]["members"]} - {guest.id}
+        await asyncio.sleep(0.2)  # the driver is running
+        await first.close()
+        await asyncio.sleep(0.15)  # it has noticed and is stopping
+        again = await guest.joined(str(rid))
+        await asyncio.sleep(1.2)  # past the slowed stop, and any restart's presence insert
+        here = {str(r["user_id"]) for r in await db.fetch("SELECT user_id FROM presence WHERE board_id = $1", rid)}
+        assert bots <= here
+        await again.wait_for(lambda f: len(_notes(again)) >= 6, timeout=10)  # and they're working again
+    finally:
+        demo._set_presence = real
+        demo.delay = 3.0
+        await guest.aclose()
+
+
 async def test_d5_rate_limited_and_capped(server_a, live_server):
     settings = server_a.app.state.settings
     server_a.app.state.demo_limiter = RateLimiter(per_minute=1)

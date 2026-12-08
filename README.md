@@ -181,9 +181,9 @@ Close codes: `1008` no access · `4001` logged out (that session's sockets close
 
 ## How it was verified
 
-- **Server: 79 pytest cases over real sockets** against real uvicorn instances and a separate database, so concurrent clients genuinely race on the row locks. The multi-worker tests run a second server whose safety poll is 30 s, so anything it delivers within a test came through LISTEN/NOTIFY or the reconnect catch-up. A few unit tests drive the room sender directly with fake sockets (ordering, gap skip, slow consumers).
+- **Server: 80 pytest cases over real sockets** against real uvicorn instances and a separate database, so concurrent clients genuinely race on the row locks. The multi-worker tests run a second server whose safety poll is 30 s, so anything it delivers within a test came through LISTEN/NOTIFY or the reconnect catch-up. A few unit tests drive the room sender directly with fake sockets (ordering, gap skip, slow consumers).
 - **Client: 13 `node --test` cases** for the sync store (seq ordering, gap → resync, optimistic confirm and rollback, reconnect), the timer math and the API client. They use Node's built-in runner and type stripping, so no test framework is added.
-- **Mutation checks:** each of the five phase-1 guard tests (W1, C4, C6, P1, C3) fails when its guarding line is removed, and the simulator's leak check fails when the placeholder branch in `present_note` is disabled. Removing the NOTIFY makes M2 and M6 fail; removing the reconnect catch-up makes M3 fail; removing the undo precondition makes U1 fail; removing the column check makes X1 fail. For sandboxes, letting guests invite or be invited makes D3 fail, dropping the expiry check on sessions makes D2 fail, and making the step claim non-atomic makes D4 fail.
+- **Mutation checks:** each of the five phase-1 guard tests (W1, C4, C6, P1, C3) fails when its guarding line is removed, and the simulator's leak check fails when the placeholder branch in `present_note` is disabled. Removing the NOTIFY makes M2 and M6 fail; removing the reconnect catch-up makes M3 fail; removing the undo precondition makes U1 fail; removing the column check makes X1 fail. For sandboxes, letting guests invite or be invited makes D3 fail, dropping the expiry check on sessions makes D2 fail, making the step claim non-atomic makes D4 fail, and dropping the restart of a driver that stopped mid-reload makes the D4 rejoin test fail.
 - **`scripts/simulate.py --users 8 --seconds 60 --restart --workers 2`**: 8 clients spread over two worker processes, one of which is killed and restarted mid-run, with undo and redo mixed into every phase and a random template. Three consecutive passes; one of them:
 
 ```
@@ -286,7 +286,7 @@ Every ID in [`docs/EDGE_CASES.md`](docs/EDGE_CASES.md), with the test that cover
 | D1 | `test_demo.py::test_d1_each_visit_gets_its_own_seeded_sandbox` |
 | D2 | `test_demo.py::test_d2_sandbox_accounts_cant_log_in_and_sessions_end_with_the_sandbox` |
 | D3 | `test_demo.py::test_d3_a_sandbox_is_closed_both_ways` |
-| D4 | `test_demo.py::test_d4_teammates_act_through_the_op_path_in_every_phase`, `test_d4_a_teammate_driver_on_each_worker_doubles_nothing` (two workers, plus ten concurrent claims of one step) |
+| D4 | `test_demo.py::test_d4_teammates_act_through_the_op_path_in_every_phase`, `test_d4_a_teammate_driver_on_each_worker_doubles_nothing` (two workers, plus ten concurrent claims of one step), `test_d4_rejoining_while_the_teammates_stop_restarts_them` |
 | D5 | `test_demo.py::test_d5_rate_limited_and_capped` |
 | D6 | `test_demo.py::test_d6_cleanup_deletes_expired_sandboxes_and_nothing_else` |
 
