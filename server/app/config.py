@@ -11,6 +11,12 @@ class Settings:
     fanout_poll_seconds: float = 2.0  # safety poll of the op log if a NOTIFY is missed (EDGE M3)
     static_dir: str | None = None  # the built SPA, served on the same origin in production
     auth_rate_per_minute: int = 0  # signup/login attempts per IP per worker; 0 = off (tests)
+    demo_enabled: bool = True  # "Try the demo" sandboxes (app/demo.py)
+    demo_rate_per_minute: int = 0  # new sandboxes per IP per worker; 0 = off (tests)
+    demo_max_sandboxes: int = 500  # live guest accounts at once; past this, POST /api/demo returns 503
+    demo_ttl_hours: float = 24.0
+    demo_bot_delay: float = 3.0  # seconds between simulated teammate actions
+    demo_cleanup_seconds: float = 600.0
 
 
 def load_settings() -> Settings:
@@ -22,4 +28,8 @@ def load_settings() -> Settings:
         fanout_poll_seconds=float(os.environ.get("FANOUT_POLL_SECONDS", "2.0")),
         static_dir=os.environ.get("STATIC_DIR") or None,
         auth_rate_per_minute=int(os.environ.get("AUTH_RATE_PER_MINUTE", "20")),
+        demo_enabled=os.environ.get("DEMO_ENABLED", "1") == "1",
+        demo_rate_per_minute=int(os.environ.get("DEMO_RATE_PER_MINUTE", "3")),
+        demo_max_sandboxes=int(os.environ.get("DEMO_MAX_SANDBOXES", "500")),
+        demo_ttl_hours=float(os.environ.get("DEMO_TTL_HOURS", "24")),
     )

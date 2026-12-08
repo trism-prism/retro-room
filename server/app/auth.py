@@ -4,7 +4,7 @@ import asyncio
 import hashlib
 import secrets
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Annotated
 from uuid import UUID
 
@@ -30,6 +30,8 @@ class CurrentUser:
     username: str
     email: str
     token_hash: bytes
+    guest: bool = False  # a demo sandbox visitor (EDGE D1-D6)
+    expires_at: datetime | None = None
 
 
 # --- password hashing: argon2 is CPU-bound, so it runs off the event loop (PRD §4.1.1) ---
@@ -57,13 +59,14 @@ async def user_from_token(pool: asyncpg.Pool, token: str | None) -> CurrentUser 
         return None
     th = hash_token(token)
     row = await pool.fetchrow(
-        """SELECT u.id, u.username, u.email FROM sessions s JOIN users u ON u.id = s.user_id
-           WHERE s.token_hash = $1 AND s.expires_at > now()""",
+        """SELECT u.id, u.username, u.email, u.expires_at FROM sessions s JOIN users u ON u.id = s.user_id
+           WHERE s.token_hash = $1 AND s.expires_at > now() AND (u.expires_at IS NULL OR u.expires_at > now())""",
         th,
     )
     if row is None:
         return None
-    return CurrentUser(row["id"], str(row["username"]), str(row["email"]), th)
+    exp = row["expires_at"]
+    return CurrentUser(row["id"], str(row["username"]), str(row["email"]), th, exp is not None, exp)
 
 
 async def require_user(request: Request, pool: Annotated[asyncpg.Pool, Depends(get_pool)]) -> CurrentUser:
@@ -102,23 +105,29 @@ class LoginIn(BaseModel):
     password: Annotated[str, StringConstraints(min_length=1, max_length=128)]
 
 
-def _user_json(user_id: UUID, username: str, email: str) -> dict:
-    return {"id": str(user_id), "username": username, "email": email}
+def _user_json(user_id: UUID, username: str, email: str, expires_at: datetime | None = None) -> dict:
+    out = {"id": str(user_id), "username": username, "email": email}
+    if expires_at is not None:  # a demo guest: the client shows a sandbox banner
+        out |= {"guest": True, "expires_at": expires_at.isoformat()}
+    return out
 
 
-async def _start_session(pool: asyncpg.Pool, request: Request, response: Response, user_id: UUID) -> None:
+async def start_session(
+    pool: asyncpg.Pool, request: Request, response: Response, user_id: UUID, ttl: timedelta | None = None
+) -> None:
     settings = request.app.state.settings
+    ttl = ttl or timedelta(days=settings.session_days)
     token = secrets.token_urlsafe(32)
     await pool.execute(
         "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1, $2, now() + $3::interval)",
         hash_token(token),
         user_id,
-        timedelta(days=settings.session_days),
+        ttl,
     )
     response.set_cookie(
         COOKIE_NAME,
         token,
-        max_age=settings.session_days * 86400,
+        max_age=int(ttl.total_seconds()),
         httponly=True,
         samesite="lax",
         secure=settings.cookie_secure,
@@ -155,7 +164,7 @@ async def signup(body: SignupIn, request: Request, response: Response, pool: Poo
         field = "username" if "username" in (exc.constraint_name or "") else "email"
         raise HTTPException(409, f"That {field} is already taken") from exc
     assert row is not None
-    await _start_session(pool, request, response, row["id"])
+    await start_session(pool, request, response, row["id"])
     return _user_json(row["id"], body.username, body.email)
 
 
@@ -168,7 +177,7 @@ async def login(body: LoginIn, request: Request, response: Response, pool: PoolD
     ok = await verify_password(row["password_hash"] if row else _DUMMY_HASH, body.password)
     if row is None or not ok:
         raise HTTPException(401, "Wrong username/email or password")
-    await _start_session(pool, request, response, row["id"])
+    await start_session(pool, request, response, row["id"])
     return _user_json(row["id"], str(row["username"]), str(row["email"]))
 
 
@@ -187,4 +196,4 @@ async def logout(request: Request, response: Response, pool: PoolDep) -> None:
 
 @router.get("/me")
 async def me(user: UserDep) -> dict:
-    return _user_json(user.id, user.username, user.email)
+    return _user_json(user.id, user.username, user.email, user.expires_at)

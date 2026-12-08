@@ -7,7 +7,7 @@ import asyncpg
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 
-from . import auth, retros, templates
+from . import auth, demo, retros, templates
 from .config import Settings, load_settings
 from .db import apply_schema, create_pool, wait_for_db
 from .ratelimit import RateLimiter
@@ -29,14 +29,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.pool = pool
         app.state.hub = Hub(pool, poll=settings.fanout_poll_seconds)
         app.state.hub.start(settings.database_url)
+        app.state.demo = demo.Demo(
+            pool, app.state.hub, delay=settings.demo_bot_delay, cleanup_every=settings.demo_cleanup_seconds
+        )
+        app.state.demo.start()
         try:
             yield
         finally:
+            await app.state.demo.shutdown()
             await app.state.hub.shutdown()
             await pool.close()
 
     app = FastAPI(title="retro-room", lifespan=lifespan)
     app.state.auth_limiter = RateLimiter(settings.auth_rate_per_minute) if settings.auth_rate_per_minute else None
+    app.state.demo_limiter = RateLimiter(settings.demo_rate_per_minute) if settings.demo_rate_per_minute else None
 
     @app.middleware("http")
     async def _security_headers(request: Request, call_next):
@@ -49,6 +55,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(auth.router)
     app.include_router(retros.router)
     app.include_router(templates.router)
+    app.include_router(demo.router)
     app.include_router(endpoint.router)
 
     # EDGE F2: constraint errors the handlers didn't anticipate become readable 4xx, never a raw 500.

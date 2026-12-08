@@ -176,3 +176,19 @@ CREATE INDEX IF NOT EXISTS templates_owner_idx ON templates(owner_id);
 -- Carry-over: unfinished action items copied from an earlier retro remember where they came from.
 ALTER TABLE action_items ADD COLUMN IF NOT EXISTS carried_from uuid REFERENCES boards(id) ON DELETE SET NULL;
 ALTER TABLE action_items ADD COLUMN IF NOT EXISTS carried_from_title text;
+
+-- Demo sandboxes (docs/tasks/v3-7-demo-sandbox.md, EDGE D1-D6). Each "Try the demo" visit gets a throwaway
+-- guest account and two simulated teammates (bot = true). They expire together and are deleted, with
+-- everything they own, by the cleanup in app/demo.py. NULL expires_at = a normal, permanent account.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS expires_at timestamptz;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS bot boolean NOT NULL DEFAULT false;
+CREATE INDEX IF NOT EXISTS users_expires_idx ON users(expires_at) WHERE expires_at IS NOT NULL;
+
+-- The sandbox's live retro, where the simulated teammates act. `done` records one-off bot steps so a
+-- visitor undoing them (say, ungrouping the bots' group) doesn't see them redone.
+CREATE TABLE IF NOT EXISTS demo_boards (
+    board_id uuid PRIMARY KEY REFERENCES boards(id) ON DELETE CASCADE,
+    guest_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    bot_ids  uuid[] NOT NULL,
+    done     text[] NOT NULL DEFAULT '{}'
+);
