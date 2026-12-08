@@ -12,5 +12,4 @@
 - [x] `check.ps1 -Tier full` green. PR opened, not merged.
 
 ## Waiting on you
-- **Taste guide path:** the UI blueprint (`vault/blueprints/kiln-ux-standards.md`) points to `C:/Work/Code/_shared/ux-ui-kit/taste/design-taste.md`, which doesn't exist on this machine. The pass followed the blueprint's own rules instead. Fix or drop that reference when convenient.
 - **Optional, a human look at motion:** the timer pulse, note entry and drag were checked in headless Chrome screenshots and the recorded GIF, not watched live at full frame rate.
