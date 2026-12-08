@@ -38,3 +38,6 @@ Build the full phase-1 feature set of retro-room in the fixed stack, correct and
 
 ## Waiting on you
 _(The implementer logs anything that needs owner action here, with the exact command.)_
+
+- Nothing blocking. Review and merge the PR when ready (never merged by the agent).
+- `AGENTS.md` is git-excluded, so the updated copy lives only in this worktree. To keep it, copy it to the main checkout: `Copy-Item C:/Users/trist/orca/workspaces/retro-room/v1-core/AGENTS.md C:/Studio/code/web/retro-room/AGENTS.md`
