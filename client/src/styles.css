@@ -679,3 +679,6 @@ input.group-title:focus {
 .column.focused {
   box-shadow: inset 0 0 0 1px var(--accent);
 }
+.ranked-item small {
+  display: block;
+}

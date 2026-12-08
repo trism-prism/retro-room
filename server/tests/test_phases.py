@@ -1,5 +1,6 @@
 """Phases, visibility and validation: P2-P7, V2-V5."""
 
+import asyncio
 import uuid
 
 from .helpers import advance, new_id
@@ -199,3 +200,18 @@ async def test_budget_cannot_drop_below_votes_already_cast(team):
     await advance(s, "group")
     assert (await s.op("budget.set", budget=2))["code"] == "invalid"
     assert (await s.op("budget.set", budget=3))["type"] == "op"
+
+
+async def test_i3_done_is_an_explicit_value_so_retries_converge(team, db):
+    board, (a, b) = await team.make("ann", "ben")
+    sa, sb = await a.joined(board), await b.joined(board)
+    await advance(sa, "group", "vote", "discuss")
+    act = new_id()
+    await sa.ok("action.create", action_id=act, text="ship it", owner_id=b.id)
+    # The same "done" frame delivered twice (a retry), plus a concurrent one from another user: no flip-flop.
+    await asyncio.gather(sa.op("action.update", action_id=act, done=True), sb.op("action.update", action_id=act,
+                                                                                 done=True))
+    await sa.ok("action.update", action_id=act, done=True)
+    assert await db.fetchval("SELECT done FROM action_items WHERE id = $1", uuid.UUID(act)) is True
+    await sb.ok("action.update", action_id=act, owner_id=None)  # explicit null clears the owner
+    assert await db.fetchval("SELECT owner_id FROM action_items WHERE id = $1", uuid.UUID(act)) is None

@@ -1,59 +1,236 @@
 # retro-room
 
-A real-time retrospective board for small teams on a call: write notes privately, reveal, group, dot-vote, discuss and record action items, all live across every participant.
+**A real-time retrospective board where every concurrency rule is enforced by the database and proven by race tests.** Write privately, reveal, group, dot-vote, discuss, record action items, all live for a team on a call.
 
-Built in React 19 + TypeScript + Vite, FastAPI, PostgreSQL 16 (asyncpg, raw SQL) and plain WebSockets, with no sync or CRDT libraries. The concurrency model (per-board serialized ops, commit-ordered broadcasts, DB-enforced vote budgets, per-recipient visibility) is the point of the project.
+![Two browsers side by side: private writing, reveal, drag to group, vote, discuss](docs/media/demo.gif)
+
+React 19 + TypeScript + Vite · FastAPI + Python 3.12 · PostgreSQL 16 through asyncpg with raw SQL · plain WebSockets. There are no sync, CRDT, realtime or drag-and-drop libraries: the sync model is the point of the project.
 
 Spec: [`docs/PRD.md`](docs/PRD.md) · concurrency contract: [`docs/EDGE_CASES.md`](docs/EDGE_CASES.md)
 
-## Run it
+---
 
-Requirements: Docker (with compose v2).
+## Run
+
+Requirements: Docker with compose v2.
 
 ```sh
+git clone https://github.com/trism-prism/retro-room.git
+cd retro-room
 docker compose up --build
 ```
 
-Open http://localhost:5173, sign up and create a retro. The stack is `db` (Postgres 16, published on host port **5433**), `server` (FastAPI on 8000) and `client` (Vite dev server on 5173, which proxies `/api` and `/ws` to the server, so cookies are same-origin and no CORS is needed).
+Open **http://localhost:5173**, sign up and create a retro. To be a second person at the same time, open **http://127.0.0.1:5173** in the same browser. It's a different origin, so it has its own cookie jar and therefore its own login. Invite the second user by username or email from the board header.
 
-### Two users on one machine
+Services: `db` (Postgres 16, published on host port **5433** so it doesn't clash with a local Postgres), `server` (uvicorn on 8000), `client` (Vite dev server on 5173, which proxies `/api` and `/ws` to the server, so cookies are same-origin and no CORS is needed).
 
-Sessions are cookies, so one browser profile is one user. Use **http://localhost:5173** for user A and **http://127.0.0.1:5173** for user B: they're different origins, so the browser keeps a separate cookie jar for each. Both origins are on the server's WebSocket Origin allow-list.
-
-### Develop and test without Docker for the app
+### Develop and test
 
 ```sh
-pwsh -NoProfile -File scripts/setup.ps1        # server/.venv + client/node_modules (idempotent)
-docker compose up -d db                        # Postgres on 127.0.0.1:5433
-server/.venv/Scripts/python -m uvicorn app.main:app --app-dir server --reload   # (bin/python on macOS/Linux)
-npm run dev --prefix client
-pwsh -NoProfile -File scripts/check.ps1 -Tier full   # ruff, pytest, tsc, vite build
+pwsh -NoProfile -File scripts/setup.ps1              # server/.venv + client/node_modules (idempotent)
+pwsh -NoProfile -File scripts/check.ps1 -Tier full   # ruff, pytest, client tests, tsc, vite build
+server/.venv/Scripts/python scripts/simulate.py --users 8 --seconds 60 --restart   # bin/python on macOS/Linux
 ```
 
-Tests run against a separate `retro_test` database (created on first run, truncated before every test) and a real uvicorn server started by a fixture, so concurrent clients actually race on the database.
+`check.ps1` starts `docker compose up -d db` itself if needed. CI runs the same script against a `postgres:16` service container (`.github/workflows/check.yml`).
 
-## How sync works (short version)
+---
 
-1. **One transaction per op, serialized per board.** Every mutating WebSocket op starts with `UPDATE boards SET seq = seq + 1 … RETURNING …`, with the membership check in the same statement. That row lock serializes all writes to one board and makes `seq` a gap-free, commit-ordered counter. Further locks are always taken in the order board → groups (id) → notes (id) → member rows.
-2. **Rules are checked under that lock.** Phase gates, the facilitator check and the vote budget are read from the locked row, so a vote 5 ms after `vote → discuss` is rejected whole. The budget is a conditional `UPDATE … WHERE votes_used < budget`, so double-clicks and multiple tabs can't overspend.
-3. **Persist, then broadcast, in seq order.** Broadcasts happen only after commit. Each board room has one sender task that delivers results strictly by `seq`, even when handlers finish out of order. Each socket has a bounded queue with a send timeout, so a slow client gets dropped (and resyncs) instead of stalling the room.
-4. **Clients apply frames in seq order.** A gap is buffered for 500 ms, then the client asks for a fresh snapshot. Every (re)connect starts from a snapshot.
-5. **Optimistic UI, server truth.** The client keeps server-confirmed state plus a list of pending ops, and renders the pending ops on top. A confirmation or rejection (matched by `op_id`) just removes the op from the list, which is the whole rollback.
-6. **Per-recipient visibility.** One function, `present_note`, decides whether a viewer sees a note's text. Snapshots, broadcasts and error payloads all go through it. During `write` other people's notes are placeholders with no text or length, and `write → group` reveals everything in one seq.
-7. **Conflict policy.** Note text uses compare-and-set on a version (a lost edit is shown, never merged silently). Moves and grouping are last-writer-wins under the board lock, with the target re-resolved inside the transaction. Creates use client UUIDs and votes record their `op_id`, so retries apply once.
-8. **Timer.** `timer_ends_at` is set from database time. Clients show `ends_at − (now + offset)`, with the offset measured from the server clock at snapshot and on each heartbeat.
+## Architecture
+
+```mermaid
+flowchart LR
+  subgraph Browser
+    UI["React UI"] --> Store["BoardStore: confirmed state + pending ops, seq ordering, gap buffer"]
+  end
+  Store <-->|"WS /ws?board=id: ops, snapshots, presence"| Vite["Vite dev server (proxy)"]
+  UI -->|"REST /api: auth, retros, invites"| Vite
+  Vite --> API
+  Vite <--> WS
+  subgraph Server["FastAPI, one uvicorn process"]
+    API["REST routes"] --> Ops
+    WS["WS endpoint: Origin, cookie, membership"] --> Ops["run_op: one transaction per op"]
+    Ops -->|"publish after commit"| Room["Room per board: seq-ordered sender task"]
+    Room -->|"render per recipient (present_note)"| Q1["socket queue"]
+    Room --> Q2["socket queue"]
+  end
+  Ops <--> PG[("Postgres 16: boards.seq row lock")]
+```
+
+One process holds an in-memory `dict[board_id, Room]`. Each room has one sender task, and each socket has a bounded outbound queue with its own writer task.
+
+## Sync model
+
+1. **One transaction per op, serialized per board.** Every mutating op starts with `UPDATE boards SET seq = seq + 1, updated_at = now() WHERE id = $1 AND <caller is a member> RETURNING …`. The board row lock serializes all writes to that board, so `seq` is a gap-free, commit-ordered counter (a rolled-back op rolls its increment back too). Any further locks follow one order: **board → groups (id asc) → notes (id asc) → member rows**.
+2. **Rules are checked under that lock.** Phase gates, the facilitator check and the budget are read from the row `RETURNING` gave back, which is the state at the moment this op commits. A vote that arrives 5 ms after `vote → discuss` is rejected whole.
+3. **Persist, then broadcast, in seq order.** Results are published only after commit. The room's sender delivers strictly by `seq`, holding seq 8 until 7 arrives. If a committed seq is never published (its handler died between commit and publish), the sender skips it after 1 s and clients resync.
+4. **Per-recipient rendering.** A result holds raw rows, and the sender renders them once per recipient. `present_note(note, viewer, phase)` is the only code that serializes a note. Phase changes broadcast a full per-recipient **snapshot** at their seq, so `write → group` reveals every note in one step.
+5. **Clients apply frames in seq order.** `seq == last + 1` is applied, anything older is dropped, and anything newer is buffered for up to 500 ms before the client sends `resync`. Snapshots are complete state, so they replace rather than queue. Every (re)connect starts from a snapshot, never a replay.
+6. **Optimistic UI, server truth.** The client keeps confirmed state plus a list of pending ops and renders the pending ops on top. A confirmation or rejection (matched by `op_id`) removes the op from the list, which is the whole rollback, with no flicker. After a reconnect, idempotent ops are resent and the rest are dropped.
+7. **Offline means read-only.** "Reconnecting…" banner and status pill, exponential backoff with jitter capped at 10 s, and all editing disabled until the next snapshot.
+
+## WebSocket protocol
+
+Handshake: `GET /ws?board=<uuid>` with the session cookie. The Origin allow-list, the session and membership are all checked before anything is sent. Failure is **accept, then close with 1008**, so the browser can tell "no access" apart from a network error and stop retrying. Frames are JSON, at most 16 KB, validated as a Pydantic discriminated union on `type` (strict types, no extra fields, no NaN/Infinity). Every mutating op carries a client `op_id` (UUID).
+
+**Client → server**
+
+| type | fields | phase | who |
+|---|---|---|---|
+| `note.create` | `note_id`, `column_key`, `text` (1–280) | write | anyone |
+| `note.edit` | `note_id`, `text`, `expected_version` | write | author |
+| `note.delete` | `note_id` | write | author or facilitator |
+| `note.move` | `note_id`, `column_key`, `group_id?`, `onto_note_id?`, `new_group_id?` | group | anyone |
+| `group.rename` | `group_id`, `title` (1–120) | group | anyone |
+| `vote.add` / `vote.remove` | `target_id` (a top-level note or a group) | vote | anyone |
+| `phase.set` | `to` (next or previous; never out of `closed`) | any but closed | facilitator |
+| `budget.set` | `budget` (1–10) | write, group | facilitator |
+| `timer.start` | `minutes` (1–30) | any but closed | facilitator |
+| `timer.extend` / `timer.cancel` | (none) | any but closed | facilitator |
+| `facilitator.set` | `user_id` (a member) | any | facilitator |
+| `action.create` | `action_id`, `text` (1–280), `owner_id?` | discuss | anyone |
+| `action.update` | `action_id`, `text?`, `owner_id?` (null clears it), `done?` | discuss; closed: `done` only | anyone |
+| `resync` | (none) | any | anyone |
+| `ping` | (none) | any | anyone |
+
+**Server → client**
+
+| type | fields | when |
+|---|---|---|
+| `snapshot` | `seq`, `server_now`, `me`, `board`, `members`, `notes`, `groups`, `my_votes`, `vote_totals` (null before discuss), `action_items`, `presence`, `op_id?` | first frame, after `resync`, and as the broadcast for every phase change |
+| `op` | `seq`, `kind`, `changes: {notes?, groups?, board?, members?, action_items?, my_votes?}`, `op_id?` (sender's socket only) | each committed op, filtered per recipient |
+| `error` | `op_id?`, `code`, `detail`, `current?` (filtered like everything else) | to the sender only. Codes: `bad_frame`, `too_large`, `invalid`, `not_found`, `forbidden`, `phase_closed`, `conflict`, `gone`, `target_gone`, `budget_exhausted`, `no_vote`, `limit`, `internal` |
+| `ack` | `op_id`, `current?` | a retry of something already applied (same note id, same vote `op_id`); nothing changes and no seq is used |
+| `presence` | `users: [{user_id, tabs}]` | on every join and leave |
+| `pong` | `server_now` | reply to `ping` (the client measures clock offset with it) |
+
+Close codes: `1008` no access · `4001` logged out (that session's sockets close) · `1013` too slow (queue full or send timeout) · `1012` server restarting.
+
+## Key decisions and tradeoffs
+
+- **Board-lock `seq` instead of per-entity versions.** A whiteboard can get away with last-writer-wins per object. Here one op touches several entities (a merge changes notes and a group; a vote changes the vote row and the voter's budget), and clients must apply those as a unit, in the same order everyone else did. A per-board counter allocated under the board row lock gives a single commit order for free. The cost is that writes to one board are serial, which is fine for 2–8 people and is the documented ceiling.
+- **Compare-and-set for text, last-writer-wins for moves.** Losing someone's sentence is worse than showing a "changed by someone else" message, so `note.edit` carries `expected_version`. Moves are cheap to redo and are what everyone does at once, so they're last-writer-wins under the lock, with the target group re-resolved inside the transaction (`target_gone` if it just dissolved).
+- **Vote budget in one conditional UPDATE.** `UPDATE board_members SET votes_used = votes_used + 1 WHERE … AND votes_used < $budget RETURNING …` runs under the board lock with the budget read from the locked row. A CHECK can't express a cross-table rule, and a read-then-write in Python would need the lock anyway. `applied_ops(board_id, op_id)` in the same transaction makes a retried vote apply once.
+- **Database time for the timer.** `timer_ends_at = now() + interval`, stored. Clients compute `ends_at − (Date.now() + offset)`, where the offset comes from `server_now` (snapshot, then a pong every 25 s). A laptop clock that's 5 minutes fast still shows the right time, and a restart changes nothing.
+- **Tombstones.** Deleted notes and dissolved groups stay as rows with `deleted = true`, so a late edit or move gets `gone` and never resurrects anything.
+- **Per-recipient filtering at the edge.** Results hold raw rows, and rendering happens per socket in one place. There is no "public" serialization of a note that could leak during `write`, including group titles (which default to a note's text) and error payloads.
+- **Accept-then-close on auth failure** (see the protocol section), and **logout closes that session's sockets**, the gap the reference implementation left open.
+- **The sender yields between frames.** Delivering a burst synchronously would fill even a fast client's queue. Yielding lets each writer drain, so only consumers that are actually slow overflow (a test caught this).
+
+## How it was verified
+
+- **Server: 50 pytest cases over real sockets** against a real uvicorn instance and a separate database, so concurrent clients genuinely race on the row locks. A few unit tests drive the room sender directly with fake sockets (ordering, gap skip, slow consumers).
+- **Client: 12 `node --test` cases** for the sync store (seq ordering, gap → resync, optimistic confirm and rollback, reconnect), the timer math and the API client. They use Node's built-in runner and type stripping, so no test framework is added.
+- **Mutation checks:** each of the five phase-1 guard tests (W1, C4, C6, P1, C3) fails when its guarding line is removed, and the simulator's leak check fails when the placeholder branch in `present_note` is disabled.
+- **`scripts/simulate.py --users 8 --seconds 60 --restart`**, three consecutive passes. One of them:
+
+```
+  .. forcing a server restart during `vote`
+
+client                sent    ok  acks  errors  frames  reconn  resync  result
+simb6dcf7_0            284   220     0      64    1866       3       0  PASS
+simb6dcf7_1            293   217     0      73    1869       4       0  PASS
+simb6dcf7_2            300   214     0      71    1867       4       0  PASS
+simb6dcf7_3            301   245     0      53    1845       4       0  PASS
+simb6dcf7_4            304   210     0      69    1851       6       0  PASS
+simb6dcf7_5            302   213     0      76    1865       6       0  PASS
+simb6dcf7_6            271   215     0      45    1839       5       0  PASS
+simb6dcf7_7            272   190     0      53    1815       7       0  PASS
+
+board seq 1752 · notes 326 · groups 54 · votes 22 · action items 144 · restart yes · reveal seq 606
+rejections by code: budget_exhausted=391, phase_closed=39, gone=22, target_gone=20, conflict=17, no_vote=15
+
+  [PASS] client state == fresh snapshot (every client)
+  [PASS] fresh snapshot == DB (every client)
+  [PASS] votes_used == sum(votes) <= budget
+  [PASS] no orphan or thin groups
+  [PASS] no text leaked during write
+
+SIMULATION PASSED
+```
+
+`sent − ok − errors` is the set of ops lost in flight when a socket dropped or the server was killed. They were never applied, and no client shows them.
+
+### Edge-case coverage
+
+Every ID in [`docs/EDGE_CASES.md`](docs/EDGE_CASES.md), with the test that covers it. Server tests live in `server/tests/`, client tests in `client/test/`.
+
+| ID | Covered by |
+|---|---|
+| C1 | `test_concurrency.py::test_c1_simultaneous_creates_all_persist_in_seq_order`, `::test_c1_i2_retried_create_is_not_duplicated` |
+| C2 | `test_concurrency.py::test_c2_concurrent_edits_one_wins_other_gets_conflict`; `store.test.ts` "a rejected op rolls back…" (the winning text is shown) |
+| C3 | `test_grouping.py::test_merge_into_dissolved_group_is_rejected`, `::test_concurrent_merge_and_dissolve_leave_no_orphans`; simulate check 4 |
+| C4 | `test_votes.py::test_concurrent_votes_never_exceed_budget`; simulate check 3 |
+| C5 | `test_concurrency.py::test_c5_retried_vote_frame_applies_once` |
+| C6 | `test_phase_race.py::test_vote_after_discuss_is_rejected_and_nothing_persists` |
+| C7 | `test_concurrency.py::test_c7_facilitator_ops_race_and_the_second_is_rechecked` |
+| C8 | `test_ws_robustness.py::test_c8_out_of_order_commits_are_delivered_in_seq_order`; `store.test.ts` "C8: an early frame is buffered…" |
+| C9 | Structural (the lock order in `realtime/ops.py`, `_lock_rows`); no deadlock (which would surface as `internal`) in any simulate run or in the concurrent grouping test |
+| C10 | `test_concurrency.py::test_c10_concurrent_invites_make_one_membership` |
+| C11 | `test_concurrency.py::test_c11_concurrent_signups_one_wins`, `test_rest.py::test_duplicate_signup_is_409_case_insensitive` |
+| P1 | `test_visibility.py::test_no_text_leaks_during_write_then_reveal`; simulate check 5 |
+| P2 | `test_phases.py::test_p2_reveal_is_one_seq_snapshot_for_everyone`; `store.test.ts` "P2: a phase-change snapshot…" |
+| P3 | `test_phases.py::test_p3_votes_hidden_until_discuss` |
+| P4 | `test_phases.py::test_p4_votes_on_a_dissolved_group_are_refunded` |
+| P5 | `test_phases.py::test_p5_non_facilitator_is_forbidden_and_nothing_persists` |
+| P6 | `test_phases.py::test_p6_ops_outside_their_phase_are_phase_closed` |
+| P7 | `test_phases.py::test_p7_closed_is_terminal` |
+| T1 | `time-api.test.ts` "T1: a client clock 5 minutes fast…" |
+| T2 | `test_restart.py::test_t2_f6_everything_survives_a_server_restart` |
+| T3 | `time-api.test.ts` "T3: zero shows Time's up". The server has no timer task at all, so no op can fire. |
+| W1 | `test_ws_handshake.py` (7 cases); `store.test.ts` "W1/W10: policy and logout closes stop reconnecting" |
+| W2 | `test_ws_robustness.py::test_w2_malformed_frames_get_an_error_and_the_socket_stays_up` |
+| W3 | `test_ws_robustness.py::test_w3_f1_an_exception_mid_op_rolls_back_and_the_loop_survives` |
+| W4 | `test_ws_robustness.py::test_w4_every_broadcast_is_already_in_the_db` |
+| W5 | `test_ws_robustness.py::test_w5_w8_presence_dedupes_tabs_and_updates_on_disconnect`; abandoned drags send nothing (`useNoteDrag.ts`, manual) |
+| W6 | `store.test.ts` "W6: a dropped socket shows reconnecting…"; simulate `--restart`; manual kill-the-server check in PR #1 |
+| W7 | `test_ws_robustness.py::test_w7_slow_consumer_is_dropped_without_delaying_others` |
+| W8 | `test_ws_robustness.py::test_w5_w8_presence_dedupes_tabs_and_updates_on_disconnect` |
+| W9 | `store.test.ts` "W9: my own op is shown at once and confirmed by op_id without flicker" |
+| W10 | `test_ws_robustness.py::test_w10_logout_closes_that_sessions_sockets` |
+| W11 | `test_ws_robustness.py::test_w11_*` (skip after the gap timeout, resync returns a fresh snapshot); `store.test.ts` "W11: a gap not filled within 500 ms…" |
+| I1 | Server side: duplicates are absorbed (C10, C11, I2 tests). UI side (buttons disabled in flight): see Known limitations. |
+| I2 | `test_concurrency.py::test_c1_i2_retried_create_is_not_duplicated`, `test_rest.py::test_retro_title_trimmed_and_limited` |
+| I3 | `test_phases.py::test_i3_done_is_an_explicit_value_so_retries_converge` |
+| F1 | `test_ws_robustness.py::test_w3_f1_…` (a handler writes, then raises: nothing persists, seq unchanged) |
+| F2 | `test_rest.py` (409/422 bodies), `test_ws_robustness.py::test_w2_…` (error frames, never a closed socket) |
+| F3 | See Known limitations (UI loading/error states and the status pill were checked by hand) |
+| F4 | `time-api.test.ts` "F4: a non-JSON error body (proxy 502 page)…" |
+| F5 | `test_restart.py::test_f5_schema_apply_is_idempotent_and_serialized`; `docker compose up --build` on an empty volume |
+| F6 | `test_restart.py::test_t2_f6_everything_survives_a_server_restart` |
+| V1 | `test_rest.py` (422s); `time-api.test.ts` "V1: a 422 becomes per-field messages" |
+| V2 | `test_phases.py::test_v2_limits_exact`, `test_rest.py::test_signup_limits_are_exact`, `::test_retro_title_trimmed_and_limited` |
+| V3 | `test_phases.py::test_v3_strings_are_trimmed_and_blank_is_rejected`, `test_rest.py::test_retro_title_trimmed_and_limited` |
+| V4 | `test_phases.py::test_v4_foreign_and_unknown_ids_are_not_found` |
+| V5 | `test_phases.py::test_v5_budget_and_timer_ranges` |
 
 ## Known limitations
 
-- **Single server process.** Rooms live in memory in one uvicorn process. Horizontal scale (Postgres `LISTEN/NOTIFY` fan-out) is phase 3 and not started.
-- **The board row lock is the throughput ceiling per board.** It's fine at 2–8 people; it would not be for hundreds of writers on one board.
-- **Stepping back from `group` to `write` re-hides text** (visibility always follows the current phase), including group titles.
-- **Votes are refunded when their target stops being a top-level item** (a voted note gets grouped, a voted group dissolves). This can only happen after stepping back from `vote` to `group`.
-- **Logout closes the sockets of that session only**, not other browsers the same user is logged in on.
-- **The server clock and the database clock are assumed to agree** (they share a host in docker-compose). Snapshots report database time; heartbeat pongs report server time.
-- No mobile/touch drag and drop, no export, no share links (out of scope per the PRD).
+- **Single server process.** Rooms are in memory. Running several workers needs cross-process fan-out (Postgres `LISTEN/NOTIFY` per board), which is phase 3 and not started.
+- **The board row lock is the per-board throughput ceiling.** It's right for 2–8 people; it isn't for hundreds of writers on one board.
+- **No browser-automation test suite.** The UI-only parts of I1 (buttons disabled while a request is in flight), F3 (loading/error states, the status pill) and W5's abandoned-drag rule were verified by hand in two browsers, not by an automated test.
+- **C9 has no dedicated deadlock test.** The lock order is enforced by construction (every write first takes the board row lock), and the simulator exercises it under load.
+- **Stepping back from `group` to `write` re-hides text**, group titles included, because visibility always follows the current phase.
+- **Votes are refunded when their target stops being a top-level item** (a voted note gets grouped, a voted group dissolves). This only happens after stepping back from `vote` to `group`.
+- **Logout closes the sockets of that session**, not other browsers where the same user is logged in.
+- **Server and database clocks are assumed to agree** (they share a host under docker-compose). Snapshots report database time, pongs report server time.
+- No touch drag and drop, export or share links (out of scope per the PRD).
+
+## Code tour
+
+Suggested reading order:
+
+1. `server/app/schema.sql`: the tables and the invariants that live in the database.
+2. `server/app/realtime/ops.py`: `bump_seq` and `run_op` (the only write entry), then `vote_add`, `note_move` and `phase_set`.
+3. `server/app/realtime/presenter.py`: `present_note`, the single visibility decision.
+4. `server/app/realtime/rooms.py`: the seq-ordered sender, the per-socket queues, snapshots under the delivery lock.
+5. `server/app/realtime/endpoint.py`: the handshake, frame validation and error mapping.
+6. `client/src/board/store.ts`: the client half (ordering, gap buffer, pending ops, reconnect).
+7. `client/src/board/actions.ts`: each op's optimistic effect.
+8. `server/tests/` and `scripts/simulate.py`: the evidence.
 
 ## Dependencies beyond the fixed stack
 
-- **websockets** (test client only). It's already installed as part of `uvicorn[standard]`, and the race tests need real sockets against a real server.
+- **websockets**: the test and simulation client. It's already installed as part of `uvicorn[standard]`.
 - **anyio's pytest plugin** for async tests. anyio ships with Starlette, so this adds no package.
+- Client tests use Node's built-in `node --test` with native TypeScript type stripping (Node ≥ 23.6), so there's no test framework dependency.

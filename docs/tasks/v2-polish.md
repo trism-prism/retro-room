@@ -24,3 +24,6 @@ Everything in PRD §4.3 (phase 3) is held until the owner decides. Don't start i
 
 ## Waiting on you
 _(The implementer logs anything that needs owner action here, with the exact command.)_
+
+- Nothing blocking. PR #2 (base `feat/v1-core`) is ready for review. Merge PR #1 first; GitHub then retargets #2 to `main`.
+- Optional: `docs/media/demo.gif` was stitched from browser screenshots (7 captioned frames, stacked-column layout). If you'd prefer a real screen recording, record two windows side by side and replace that file.
