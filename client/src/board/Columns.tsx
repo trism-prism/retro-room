@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { createContext, useContext, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import type { ColumnKey, Group, Note } from '../types'
 import type { DropTarget } from './actions'
 import { useBoard, userColor } from './context'
@@ -22,6 +22,102 @@ export function VoteControls({ targetId }: { targetId: string }) {
       <button className="icon" disabled={!online || left <= 0} onClick={() => actions.vote(targetId, 1)} aria-label="Add vote">
         +
       </button>
+    </span>
+  )
+}
+
+/** Moves a note unless the drop wouldn't change anything; shared by drag-and-drop and the Move menu. */
+const MoveContext = createContext<((noteId: string, target: DropTarget) => void) | null>(null)
+
+const excerpt = (t: string | null | undefined, n = 48) => (t && t.length > n ? `${t.slice(0, n - 1)}…` : (t ?? ''))
+
+/** The keyboard (and click) alternative to dragging a note (PRD §4.1.7): the same three drops, as a menu. */
+function MoveMenu({ note }: { note: Note }) {
+  const { state } = useBoard()
+  const move = useContext(MoveContext)
+  const [open, setOpen] = useState(false)
+  const [pos, setPos] = useState<{ top: number; right: number }>({ top: 0, right: 0 })
+  const wrap = useRef<HTMLSpanElement>(null)
+  const button = useRef<HTMLButtonElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    wrap.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus()
+    const away = (e: PointerEvent) => !wrap.current?.contains(e.target as Node) && setOpen(false)
+    // Fixed-position (the columns scroll sideways and would clip it), so close it when anything moves.
+    const close = () => setOpen(false)
+    window.addEventListener('pointerdown', away)
+    window.addEventListener('resize', close)
+    window.addEventListener('scroll', close, true)
+    return () => {
+      window.removeEventListener('pointerdown', away)
+      window.removeEventListener('resize', close)
+      window.removeEventListener('scroll', close, true)
+    }
+  }, [open])
+
+  if (!move) return null
+  const columns = state.board.columns
+  const groups = Object.values(state.groups).filter((g) => g.id !== note.group_id)
+  const others = Object.values(state.notes).filter((n) => n.id !== note.id && !n.group_id)
+  const choose = (target: DropTarget) => {
+    setOpen(false)
+    button.current?.focus()
+    move(note.id, target)
+  }
+  const onKey = (e: React.KeyboardEvent) => {
+    const items = [...(wrap.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])]
+    const at = items.indexOf(document.activeElement as HTMLElement)
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      setOpen(false)
+      button.current?.focus()
+    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault()
+      const step = e.key === 'ArrowDown' ? 1 : -1
+      items[(at + step + items.length) % items.length]?.focus()
+    }
+  }
+
+  return (
+    <span className="move" ref={wrap} onKeyDown={onKey}>
+      <button
+        ref={button}
+        className="small ghost"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => {
+          const r = button.current!.getBoundingClientRect()
+          setPos({ top: Math.min(r.bottom + 4, window.innerHeight - 200), right: Math.max(8, window.innerWidth - r.right) })
+          setOpen(!open)
+        }}
+      >
+        Move
+      </button>
+      {open && (
+        <div className="move-menu" role="menu" aria-label="Move note" style={pos}>
+          <span className="menu-label">To column</span>
+          {columns
+            .filter((c) => note.group_id || c.key !== note.column_key)
+            .map((c) => (
+              <button key={c.key} role="menuitem" onClick={() => choose({ kind: 'column', column: c.key })}>
+                {c.key === note.column_key ? `Take out of group (stay in ${c.label})` : c.label}
+              </button>
+            ))}
+          {groups.length > 0 && <span className="menu-label">Into group</span>}
+          {groups.map((g) => (
+            <button key={g.id} role="menuitem" onClick={() => choose({ kind: 'group', groupId: g.id })}>
+              {excerpt(g.title) || 'Untitled group'}
+            </button>
+          ))}
+          {others.length > 0 && <span className="menu-label">Group with note</span>}
+          {others.map((n) => (
+            <button key={n.id} role="menuitem" onClick={() => choose({ kind: 'note', noteId: n.id })}>
+              {excerpt(n.text)}
+            </button>
+          ))}
+        </div>
+      )}
     </span>
   )
 }
@@ -56,6 +152,7 @@ function NoteCard({
   const canDelete = online && phase === 'write' && (mine || isFacilitator)
   const dragging = drag?.noteId === note.id
   const rolledBack = useRolledBack(note.id)
+  const canMove = online && phase === 'group' && !note.placeholder
 
   function save() {
     const text = draft.trim()
@@ -101,8 +198,16 @@ function NoteCard({
           {note.placeholder ? <span className="muted">Someone is writing…</span> : note.text}
         </p>
       )}
-      {!editing && (canEdit || canDelete || showVotes) && (
+      {onPointerDown && !editing ? (
+        <span className="grip" aria-hidden title="Drag to move">
+          ⋮⋮
+        </span>
+      ) : (
+        <span />
+      )}
+      {!editing && (canEdit || canDelete || showVotes || canMove) && (
         <div className="note-actions">
+          {canMove && <MoveMenu note={note} />}
           {canEdit && (
             <button
               className="small link"
@@ -195,7 +300,7 @@ function AddNote({ column }: { column: ColumnKey }) {
       <textarea
         value={text}
         maxLength={280}
-        placeholder="Add a note… (Enter to add)"
+        placeholder="Add a note…"
         disabled={!online}
         data-add-note={column}
         onChange={(e) => setText(e.target.value)}
@@ -204,7 +309,7 @@ function AddNote({ column }: { column: ColumnKey }) {
         }}
       />
       <div className="row space">
-        <small className="muted">{text.length}/280</small>
+        <small className="muted">{text.length > 240 ? `${280 - text.length} characters left` : 'Enter to add'}</small>
         <button className="small primary" disabled={!online || !text.trim()}>
           Add
         </button>
@@ -230,7 +335,7 @@ export function Columns() {
   const { state, actions, online } = useBoard()
   const phase = state.board.phase
   const canDrag = online && phase === 'group'
-  const { drag, onPointerDown } = useNoteDrag(canDrag, (noteId: string, target: DropTarget) => {
+  const move = (noteId: string, target: DropTarget) => {
     const note = state.notes[noteId]
     if (!note) return
     // Drops that wouldn't change anything don't send an op.
@@ -239,7 +344,12 @@ export function Columns() {
     if (target.kind === 'note' && note.group_id && state.notes[target.noteId]?.group_id === note.group_id) return
     if (target.kind === 'column' && !note.group_id && note.column_key === target.column) return
     actions.moveNote(note, target)
-  })
+  }
+  const { drag, onPointerDown } = useNoteDrag(canDrag, move)
+  useEffect(() => {
+    document.body.classList.toggle('is-dragging', Boolean(drag))
+    return () => document.body.classList.remove('is-dragging')
+  }, [drag])
   const notes = Object.values(state.notes)
   const groups = Object.values(state.groups)
   const dragged = drag ? state.notes[drag.noteId] : undefined
@@ -264,7 +374,7 @@ export function Columns() {
   }, [phase, online, focused])
 
   return (
-    <>
+    <MoveContext.Provider value={canDrag ? move : null}>
       <div className="columns" style={{ '--cols': columns.length } as React.CSSProperties}>
         {columns.map((c) => {
           const items = topLevelItems(
@@ -282,9 +392,12 @@ export function Columns() {
               onPointerEnter={() => setFocused(c.key)}
               onFocus={() => setFocused(c.key)}
             >
-              <h3>
-                {c.label} <span className="muted small">{items.length}</span>
-              </h3>
+              <div className="column-head">
+                <h2 className="h3">{c.label}</h2>
+                <span className="count" aria-label={`${items.length} item${items.length === 1 ? '' : 's'}`}>
+                  {items.length}
+                </span>
+              </div>
               {phase === 'write' && <AddNote column={c.key} />}
               {items.length === 0 && (
                 <div className="empty-state">
@@ -334,6 +447,6 @@ export function Columns() {
           <p className="note-text">{dragged.text}</p>
         </div>
       )}
-    </>
+    </MoveContext.Provider>
   )
 }

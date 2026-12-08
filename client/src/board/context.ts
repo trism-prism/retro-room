@@ -25,5 +25,6 @@ export function useBoard(): BoardCtx {
 export function userColor(userId: string): string {
   let h = 0
   for (let i = 0; i < userId.length; i++) h = (h * 31 + userId.charCodeAt(i)) >>> 0
-  return `hsl(${h % 360} 65% 55%)`
+  // Light pastel with dark initials: readable (>= 7:1) for every hue, in both themes.
+  return `hsl(${h % 360} 62% 74%)`
 }
