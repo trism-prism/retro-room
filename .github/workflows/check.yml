@@ -1,0 +1,42 @@
+name: check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: retro
+          POSTGRES_PASSWORD: retro
+          POSTGRES_DB: retro
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U retro -d retro"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+    env:
+      # check.ps1 skips `docker compose up -d db` when this is set; tests create retro_test on this server.
+      TEST_ADMIN_DATABASE_URL: postgresql://retro:retro@127.0.0.1:5432/retro
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - name: Setup
+        run: pwsh -NoProfile -File scripts/setup.ps1
+      - name: Check (full)
+        run: pwsh -NoProfile -File scripts/check.ps1 -Tier full

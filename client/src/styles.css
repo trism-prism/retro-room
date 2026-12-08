@@ -1,4 +1,32 @@
 :root {
+  /* Dark is the default theme; [data-theme='light'] swaps the palette. CSS variables only, no UI kit. */
+  --bg: #12151c;
+  --surface: #1b2029;
+  --surface-2: #232935;
+  --border: #323a48;
+  --text: #e6e9ef;
+  --muted: #98a1b3;
+  --accent: #7b93ff;
+  --accent-text: #0e1220;
+  --danger: #ff6b6b;
+  --warn-bg: #3b3115;
+  --warn-text: #ffd978;
+  --ok: #4cc38a;
+  --drop: rgba(123, 147, 255, 0.16);
+  --col-went_well: #4cc38a;
+  --col-to_improve: #f0a04b;
+  --col-ideas: #a98bff;
+  --radius: 8px;
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+  color-scheme: dark;
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  font-size: 15px;
+  line-height: 1.45;
+  color: var(--text);
+  background: var(--bg);
+}
+
+:root[data-theme='light'] {
   --bg: #f6f7f9;
   --surface: #ffffff;
   --surface-2: #f0f2f5;
@@ -15,14 +43,8 @@
   --col-went_well: #2f9e6a;
   --col-to_improve: #d9822b;
   --col-ideas: #8a5cf6;
-  --radius: 8px;
   --shadow: 0 1px 2px rgba(16, 24, 40, 0.08);
   color-scheme: light;
-  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-  font-size: 15px;
-  line-height: 1.45;
-  color: var(--text);
-  background: var(--bg);
 }
 
 * {
@@ -559,4 +581,104 @@ input.group-title:focus {
   .discuss {
     grid-template-columns: 1fr;
   }
+}
+
+/* connection status pill (EDGE F3, W6) */
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.78rem;
+  padding: 0.15rem 0.6rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  white-space: nowrap;
+}
+.pill::before {
+  content: '';
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.pill.open::before {
+  background: var(--ok);
+}
+.pill.reconnecting::before,
+.pill.connecting::before {
+  background: var(--col-to_improve);
+  animation: pulse 1s ease-in-out infinite;
+}
+.pill.denied::before,
+.pill.logged_out::before {
+  background: var(--danger);
+}
+@keyframes pulse {
+  50% {
+    opacity: 0.3;
+  }
+}
+
+/* rejected optimistic op: snap back with a short shake and a red flash */
+.rolled-back {
+  animation: snap-back 0.6s ease-out;
+}
+@keyframes snap-back {
+  0% {
+    transform: translateX(0);
+    box-shadow: 0 0 0 2px var(--danger);
+  }
+  20% {
+    transform: translateX(-6px);
+  }
+  40% {
+    transform: translateX(5px);
+  }
+  60% {
+    transform: translateX(-3px);
+  }
+  80% {
+    transform: translateX(2px);
+  }
+  100% {
+    transform: translateX(0);
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rolled-back {
+    animation: none;
+    outline: 2px solid var(--danger);
+  }
+}
+
+.kbd {
+  font-family: ui-monospace, monospace;
+  font-size: 0.75rem;
+  border: 1px solid var(--border);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  padding: 0 0.3rem;
+}
+.empty-state {
+  display: grid;
+  gap: 0.25rem;
+  place-items: center;
+  text-align: center;
+  padding: 1.25rem 0.5rem;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+.empty-state .icon-lg {
+  font-size: 1.3rem;
+  opacity: 0.7;
+}
+.column.focused {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.ranked-item small {
+  display: block;
 }

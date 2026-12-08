@@ -1,8 +1,9 @@
-import { useState, type FormEvent, type KeyboardEvent } from 'react'
+import { useEffect, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { COLUMNS, type ColumnKey, type Group, type Note } from '../types'
 import type { DropTarget } from './actions'
 import { useBoard, userColor } from './context'
 import { useNoteDrag, type DragState } from './useNoteDrag'
+import { useRolledBack } from './useRolledBack'
 
 export function remainingVotes(budget: number, myVotes: Record<string, number>): number {
   return budget - Object.values(myVotes).reduce((a, b) => a + b, 0)
@@ -46,7 +47,7 @@ function NoteCard({
   onPointerDown?: (e: React.PointerEvent<HTMLElement>, id: string) => void
   showVotes: boolean
 }) {
-  const { state, actions, me, isFacilitator, online, view } = useBoard()
+  const { state, actions, me, isFacilitator, online } = useBoard()
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState('')
   const phase = state.board.phase
@@ -54,7 +55,7 @@ function NoteCard({
   const canEdit = online && phase === 'write' && mine && !note.placeholder
   const canDelete = online && phase === 'write' && (mine || isFacilitator)
   const dragging = drag?.noteId === note.id
-  const rolledBack = (view.rolledBack[note.id] ?? 0) > Date.now() - 1000
+  const rolledBack = useRolledBack(note.id)
 
   function save() {
     const text = draft.trim()
@@ -140,6 +141,7 @@ function GroupCard({
   const [title, setTitle] = useState<string | null>(null)
   const phase = state.board.phase
   const shown = title ?? group.title ?? ''
+  const rolledBack = useRolledBack(group.id)
 
   function commit() {
     const t = (title ?? '').trim()
@@ -148,7 +150,10 @@ function GroupCard({
   }
 
   return (
-    <div className={`group ${drag?.over === `group:${group.id}` ? 'drop-over' : ''}`} data-drop={`group:${group.id}`}>
+    <div
+      className={`group ${drag?.over === `group:${group.id}` ? 'drop-over' : ''} ${rolledBack ? 'rolled-back' : ''}`}
+      data-drop={`group:${group.id}`}
+    >
       <div className="group-head">
         {phase === 'group' ? (
           <input
@@ -238,6 +243,24 @@ export function Columns() {
   const notes = Object.values(state.notes)
   const groups = Object.values(state.groups)
   const dragged = drag ? state.notes[drag.noteId] : undefined
+  const [focused, setFocused] = useState<ColumnKey>('went_well')
+
+  // Keyboard shortcut: N starts a note in the focused column (the one last hovered or clicked).
+  useEffect(() => {
+    if (phase !== 'write' || !online) return
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key.toLowerCase() !== 'n' || e.ctrlKey || e.metaKey || e.altKey) return
+      const t = e.target as HTMLElement | null
+      if (t && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName))) return
+      const box = document.querySelector<HTMLTextAreaElement>(`textarea[data-add-note="${focused}"]`)
+      if (box) {
+        e.preventDefault()
+        box.focus()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [phase, online, focused])
 
   return (
     <>
@@ -250,15 +273,32 @@ export function Columns() {
           return (
             <section
               key={c.key}
-              className={`column col-${c.key} ${drag?.over === `column:${c.key}` ? 'drop-over' : ''}`}
+              className={`column col-${c.key} ${drag?.over === `column:${c.key}` ? 'drop-over' : ''} ${
+                phase === 'write' && focused === c.key ? 'focused' : ''
+              }`}
               data-drop={`column:${c.key}`}
+              onPointerEnter={() => setFocused(c.key)}
+              onFocus={() => setFocused(c.key)}
             >
               <h3>
                 {c.label} <span className="muted small">{items.length}</span>
               </h3>
               {phase === 'write' && <AddNote column={c.key} />}
               {items.length === 0 && (
-                <p className="empty muted">{phase === 'write' ? 'No notes yet.' : 'Nothing here.'}</p>
+                <div className="empty-state">
+                  <span className="icon-lg" aria-hidden>
+                    {phase === 'write' ? '✎' : '∅'}
+                  </span>
+                  {phase === 'write' ? (
+                    <span>
+                      No notes yet. Press <span className="kbd">N</span> to add one here.
+                    </span>
+                  ) : phase === 'group' ? (
+                    <span>Drop a note here to move it to {c.label}.</span>
+                  ) : (
+                    <span>Nothing in {c.label}.</span>
+                  )}
+                </div>
               )}
               {items.map((it) =>
                 it.kind === 'note' ? (
