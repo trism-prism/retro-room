@@ -1,14 +1,16 @@
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 import asyncpg
-from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
 
 from . import auth, retros, templates
 from .config import Settings, load_settings
 from .db import apply_schema, create_pool, wait_for_db
+from .ratelimit import RateLimiter
 from .realtime import endpoint
 from .realtime.rooms import Hub
 
@@ -34,6 +36,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await pool.close()
 
     app = FastAPI(title="retro-room", lifespan=lifespan)
+    app.state.auth_limiter = RateLimiter(settings.auth_rate_per_minute) if settings.auth_rate_per_minute else None
+
+    @app.middleware("http")
+    async def _security_headers(request: Request, call_next):
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("Referrer-Policy", "same-origin")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        return response
+
     app.include_router(auth.router)
     app.include_router(retros.router)
     app.include_router(templates.router)
@@ -52,7 +64,27 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def health() -> dict:
         return {"ok": True}
 
+    if settings.static_dir:
+        _serve_spa(app, Path(settings.static_dir))
     return app
+
+
+def _serve_spa(app: FastAPI, root: Path) -> None:
+    """Production: the built client on the same origin as /api and /ws (no CORS, same cookie). Registered last,
+    so every API route wins; unknown paths get index.html and the client router takes over."""
+    root = root.resolve()
+    index = root / "index.html"
+
+    @app.api_route("/{path:path}", methods=["GET", "HEAD"], include_in_schema=False)
+    async def spa(path: str) -> FileResponse:
+        if path.startswith("api/") or path == "ws":
+            raise HTTPException(404, "Not found")
+        target = (root / path).resolve()
+        if path and target.is_file() and target.is_relative_to(root):  # never outside the static dir
+            # Vite fingerprints everything under assets/, so it can be cached forever.
+            forever = {"Cache-Control": "public, max-age=31536000, immutable"}
+            return FileResponse(target, headers=forever if path.startswith("assets/") else None)
+        return FileResponse(index, headers={"Cache-Control": "no-cache"})
 
 
 app = create_app()

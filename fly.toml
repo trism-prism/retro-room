@@ -1,0 +1,45 @@
+# Fly.io config for the production image (Dockerfile at the repo root). The owner deploys: see docs/DEPLOY.md.
+# `fly launch --no-deploy --copy-config` keeps this file; change `app` and ALLOWED_ORIGINS together.
+app = "retro-room"
+primary_region = "iad"
+kill_signal = "SIGTERM"
+kill_timeout = "15s"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[deploy]
+  # Migrate once before any new machine starts (EDGE F5 keeps it idempotent), then replace machines one by one.
+  release_command = "python -m app.migrate"
+  strategy = "rolling"
+
+[env]
+  ALLOWED_ORIGINS = "https://retro-room.fly.dev"
+  COOKIE_SECURE = "1"
+  WEB_CONCURRENCY = "2"
+  AUTH_RATE_PER_MINUTE = "20"
+  # DATABASE_URL is a secret: `fly secrets set DATABASE_URL=...` (direct connection, not a pooler: LISTEN needs a session).
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [http_service.concurrency]
+    # Mostly long-lived WebSockets, so count connections, not requests.
+    type = "connections"
+    soft_limit = 800
+    hard_limit = 1000
+
+  [[http_service.checks]]
+    method = "GET"
+    path = "/api/health"
+    interval = "15s"
+    timeout = "3s"
+    grace_period = "10s"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"
