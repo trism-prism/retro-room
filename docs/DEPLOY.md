@@ -1,63 +1,46 @@
-# Deploying retro-room (Koyeb + Neon, free)
+# Deploying retro-room (Render + Neon, free)
 
-The live demo runs on free tiers: the app on a **Koyeb free instance**, the database on **Neon's free plan**. Nobody deploys by hand from a laptop. Koyeb builds the root `Dockerfile` from GitHub and redeploys on every push to `main`. Only deploy with the owner's go-ahead.
+The live demo runs on free tiers: the app on a **Render free web service**, the database on **Neon's free plan**. Nobody deploys by hand from a laptop. Render builds the root `Dockerfile` from GitHub, from the Blueprint in `render.yaml`, and redeploys on every push to `main`. Only deploy with the owner's go-ahead.
+
+(Koyeb was the first choice on 2026-12-08, but its free tier is closed to new accounts since Mistral AI bought it.)
 
 ## What gets deployed
 
-- **One image** (`Dockerfile` at the repo root). Node builds `client/dist`; the Python stage serves the SPA, `/api` and `/ws` from the same origin, like the Vite proxy does in development. It runs as a non-root user and listens on port **8080**.
-- **One worker.** The free instance has 0.1 vCPU and 512 MB, so `WEB_CONCURRENCY=1`. More workers or machines are safe whenever there's room: fan-out goes through the `board_ops` log and Postgres LISTEN/NOTIFY (EDGE M1–M6).
+- **One image** (`Dockerfile` at the repo root). Node builds `client/dist`; the Python stage serves the SPA, `/api` and `/ws` from the same origin, like the Vite proxy does in development. It runs as a non-root user and listens on `$PORT` (Render sets it; 8080 otherwise).
+- **One worker.** The free instance has 0.1 CPU and 512 MB, so `WEB_CONCURRENCY=1`. More workers or instances are safe whenever there's room: fan-out goes through the `board_ops` log and Postgres LISTEN/NOTIFY (EDGE M1–M6).
 - **Migrations run at startup.** Every worker applies the idempotent schema under an advisory lock before it serves (EDGE F5), so no release step is needed. Schema changes are additive, so a rollback to an older image still runs against the migrated database.
 
 ## How the free tiers behave, and why it fits
 
-- **Koyeb's free instance sleeps** after an hour with no traffic and no open connection. An open WebSocket counts as a connection, so it stays up for as long as anyone has the app open. The first visit after a quiet hour waits a few seconds while it wakes. One free instance per Koyeb account, in Washington, D.C. or Frankfurt.
-- **Neon's free plan gives 100 compute-hours a month** and suspends the database after 5 minutes idle. While the app runs, it touches the database every 10 s (presence heartbeat), so **the database is awake exactly as long as the app is.** At the smallest size (0.25 CU) that's about **400 awake hours a month**. A normal visit costs its own length plus the hour before Koyeb sleeps, so that's a few hundred visits a month.
-- **Don't add a keep-alive pinger.** Keeping the app awake all month (about 744 h) uses up Neon's allowance in about 17 days, and the demo is down until the month resets. A forgotten open tab has the same effect while it's open.
-- **To hide the wake-up**, a page that links the demo can wake it when that page loads: `fetch('https://<public-url>/api/health', { mode: 'no-cors' })`. By the time someone clicks, it's usually up.
+- **Render's free instance sleeps** after 15 minutes with no inbound traffic. An open tab keeps it up (the client pings every 25 s), and a new request or WebSocket wakes it; the first visit after a quiet spell waits up to about a minute. Render's 750 free instance-hours a month cover one service running all month.
+- **Neon's free plan gives 100 compute-hours a month** and suspends the database after 5 minutes idle. While the app runs, it touches the database every 10 s (presence heartbeat), so **the database is awake exactly as long as the app is.** At the smallest size (0.25 CU) that's about **400 awake hours a month**: a visit costs its own length plus the 15 minutes before Render sleeps.
+- **Don't add a keep-alive pinger or an uptime monitor.** Keeping the app awake all month (about 744 h) uses up Neon's allowance in about 17 days, and the demo is down until the month resets. A forgotten open tab has the same effect while it's open.
+- **To hide the wake-up**, a page that links the demo can wake it when that page opens: `fetch('https://<public-url>/api/health', { mode: 'no-cors' })`. By the time someone clicks, it's usually up.
 
 ## One-time setup
 
 1. **Neon: create the database.**
-   - New project, Postgres 16 or newer, region **AWS US East (N. Virginia)** (closest to Koyeb's Washington region).
+   - New project, Postgres 16 or newer, region **AWS US East (N. Virginia)** (closest to Render's Virginia region).
    - Compute size: set autoscaling to **0.25 CU min and max**, so the 100 CU-hours last as long as possible.
    - **Copy the direct connection string:** turn *Connection pooling* **off** in the Connect dialog, so the host has no `-pooler`. Each worker holds a `LISTEN` session, and Neon's pooler (PgBouncer in transaction mode) silently drops LISTEN/NOTIFY: ops would then reach other workers only through the 2 s safety poll.
    - Use the string as Neon gives it (`?sslmode=require&channel_binding=require`). The app drops `channel_binding`, which asyncpg doesn't support.
 
-2. **Koyeb: store the URL as a secret.** Control panel → **Secrets** → Create: name `DATABASE_URL`, value the Neon string. It never goes in git.
+2. **Render: create the service from the Blueprint.** Sign in at render.com with GitHub and give Render access to `trism-prism/retro-room`. Then **New → Blueprint**, pick the repo and branch `main`. Render reads `render.yaml`:
 
-3. **Koyeb: create the web service.** Control panel → Create **Web Service** → GitHub:
-
-   | Setting | Value |
+   | Setting | Value (from `render.yaml`) |
    |---|---|
-   | Repository / branch | `trism-prism/retro-room`, `main` |
-   | Builder | **Dockerfile** (`Dockerfile` at the repo root, no build args) |
-   | Instance | **Free** |
-   | Region | **Washington, D.C.** |
-   | Port | `8080`, protocol **HTTP**, public route `/` |
-   | Health check | **HTTP** `GET /api/health` on port `8080` |
-   | Env `DATABASE_URL` | `{{secret.DATABASE_URL}}` |
+   | Service | web, `retro-room`, runtime **Docker**, plan **Free**, region **Virginia** |
+   | Build | `./Dockerfile`, context the repo root |
+   | Health check | `GET /api/health` |
+   | Env `DATABASE_URL` | asked for when the Blueprint is applied: paste the Neon string. Render stores it; it never goes in git |
    | Env `WEB_CONCURRENCY` | `1` |
-   | Env `ALLOWED_ORIGINS` | the service's public URL, e.g. `https://<app>-<org>.koyeb.app` (no trailing slash) |
+   | Env `ALLOWED_ORIGINS` | `https://retro-room.onrender.com` (no trailing slash) |
 
-   The public URL appears once the app exists. If you don't know it yet, deploy, copy the URL from the service page, set `ALLOWED_ORIGINS`, and redeploy. Until then, WebSocket handshakes and logged-in writes are refused (wrong origin), so the demo won't work.
-
-   CLI equivalent (check the flag names with `koyeb services create --help`; the free instance type and region slugs below are the expected ones, not verified):
-
-   ```sh
-   koyeb secrets create DATABASE_URL --value '<neon direct url>'
-   koyeb apps create retro-room
-   koyeb services create web --app retro-room \
-     --git github.com/trism-prism/retro-room --git-branch main \
-     --git-builder docker --git-docker-dockerfile Dockerfile \
-     --instance-type free --regions was \
-     --ports 8080:http --routes /:8080 --checks 8080:http:/api/health \
-     --env 'DATABASE_URL={{secret.DATABASE_URL}}' --env WEB_CONCURRENCY=1 \
-     --env ALLOWED_ORIGINS=https://<public-url>
-   ```
+   If the name `retro-room` is taken, Render adds a suffix to the URL. Then set `ALLOWED_ORIGINS` to the real URL (service → Environment, and in `render.yaml`) and redeploy: until it matches, WebSocket handshakes and logged-in writes are refused (wrong origin), so the demo won't work.
 
 ## Deploying a change
 
-Merging to `main` redeploys (Koyeb's autodeploy). Turn autodeploy off in the service settings if you'd rather redeploy by hand from the control panel.
+Merging to `main` redeploys (`autoDeploy` in `render.yaml`). A change to `render.yaml` itself is applied from the Blueprint page.
 
 ## The demo
 
@@ -79,7 +62,7 @@ Signup is open, so visitors can also make their own accounts. To reset the demo,
 
 1. `https://<public-url>/api/health` returns `{"ok":true}`.
 2. Click **Try the demo**. You land in "Sprint 14 retro" with two teammates online; within about 20 s three "Someone is writing…" notes appear per teammate. Start Group: their text shows, and one of them groups two notes into "Flaky CI".
-3. The service logs (Koyeb control panel → service → Logs): no `ERROR` lines, and the listener logs that it connected.
+3. The service logs (Render dashboard → service → Logs): no `ERROR` lines, and the listener logs that it connected.
 4. Open the demo in two browsers (or a private window): each has its own sandbox, and neither sees the other's retro.
 
 ## Settings
@@ -98,11 +81,11 @@ Signup is open, so visitors can also make their own accounts. To reset the demo,
 | `FANOUT_POLL_SECONDS` | optional | `2.0` | Safety poll of the op log if a NOTIFY is ever missed |
 | `STATIC_DIR` | image | `/srv/static` | The built SPA; unset in development (Vite serves it) |
 
-The client IP for the rate limit comes from `X-Forwarded-For`, trusted from any peer (`--forwarded-allow-ips '*'`). On Koyeb (and Fly) only the edge proxy can reach the instance's port, so that's safe there. Don't publish the container's port directly on a host you expose to the internet without changing that flag.
+The client IP for the rate limit comes from `X-Forwarded-For`, trusted from any peer (`--forwarded-allow-ips '*'`). On Render (and Fly) only the platform's proxy can reach the instance's port, so that's safe there. Don't publish the container's port directly on a host you expose to the internet without changing that flag.
 
 ## Roll back
 
-Koyeb keeps every deployment: service → Deployments → pick the last good one → **Redeploy**. Schema changes so far are additive (new tables, new nullable or defaulted columns, relaxed CHECKs), so the previous image runs against the migrated database.
+Render keeps every deploy: service → Events → pick the last good deploy → **Rollback**. Schema changes so far are additive (new tables, new nullable or defaulted columns, relaxed CHECKs), so the previous image runs against the migrated database.
 
 ## Alternative: Fly.io (paid)
 

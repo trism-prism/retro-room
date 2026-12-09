@@ -8,7 +8,7 @@ React 19 + TypeScript + Vite · FastAPI + Python 3.12 · PostgreSQL 16 through a
 
 Spec: [`docs/PRD.md`](docs/PRD.md) · concurrency contract: [`docs/EDGE_CASES.md`](docs/EDGE_CASES.md) · deploy: [`docs/DEPLOY.md`](docs/DEPLOY.md) · load test: [`docs/LOADTEST.md`](docs/LOADTEST.md)
 
-**Live demo:** _coming soon (free tier on Koyeb; the first visit after a quiet hour takes a few seconds to wake)._ Click **Try the demo**: no signup, a private retro with two simulated teammates who write, group and vote alongside you.
+**Live demo:** _coming soon (free tier on Render; the first visit after a quiet spell takes up to a minute to wake)._ Click **Try the demo**: no signup, a private retro with two simulated teammates who write, group and vote alongside you.
 
 ---
 
@@ -54,7 +54,7 @@ docker run -p 8080:8080 -e DATABASE_URL=... -e ALLOWED_ORIGINS=http://127.0.0.1:
 DEMO_PASSWORD=... server/.venv/Scripts/python scripts/seed_demo.py http://127.0.0.1:8080
 ```
 
-The root `Dockerfile` serves the built SPA, `/api` and `/ws` from one uvicorn process group, so production has the same single origin as development. CI builds it, runs it against Postgres and seeds the demo through it twice (`scripts/smoke_image.sh`). It's hosted free on Koyeb with a Neon database: setup, free-tier limits and why there's no keep-alive pinger are in [`docs/DEPLOY.md`](docs/DEPLOY.md).
+The root `Dockerfile` serves the built SPA, `/api` and `/ws` from one uvicorn process group, so production has the same single origin as development. CI builds it, runs it against Postgres and seeds the demo through it twice (`scripts/smoke_image.sh`). It's hosted free on Render with a Neon database: setup, free-tier limits and why there's no keep-alive pinger are in [`docs/DEPLOY.md`](docs/DEPLOY.md).
 
 ---
 
