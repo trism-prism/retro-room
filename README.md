@@ -8,7 +8,7 @@ React 19 + TypeScript + Vite · FastAPI + Python 3.12 · PostgreSQL 16 through a
 
 Spec: [`docs/PRD.md`](docs/PRD.md) · concurrency contract: [`docs/EDGE_CASES.md`](docs/EDGE_CASES.md) · deploy: [`docs/DEPLOY.md`](docs/DEPLOY.md) · load test: [`docs/LOADTEST.md`](docs/LOADTEST.md)
 
-**Live demo:** _coming soon (free tier on Render; the first visit after a quiet spell takes up to a minute to wake)._ Click **Try the demo**: no signup, a private retro with two simulated teammates who write, group and vote alongside you.
+**Live demo:** [retro-room.onrender.com](https://retro-room.onrender.com) (free tier on Render; the first visit after a quiet spell takes up to a minute to wake). Click **Try the demo**: no signup, a private retro with two simulated teammates who write, group and vote alongside you.
 
 ---
 
