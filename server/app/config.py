@@ -1,5 +1,17 @@
 import os
 from dataclasses import dataclass
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+# libpq options that asyncpg doesn't implement. asyncpg sends unknown query parameters to Postgres as settings,
+# so Neon's default connection string (`...&channel_binding=require`) would fail every connect at startup.
+_LIBPQ_ONLY = {"channel_binding"}
+
+
+def asyncpg_url(url: str) -> str:
+    """A libpq connection URL with the options asyncpg can't take removed (sslmode and the rest are kept)."""
+    parts = urlsplit(url)
+    query = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k not in _LIBPQ_ONLY]
+    return urlunsplit(parts._replace(query=urlencode(query)))
 
 
 @dataclass(frozen=True)
@@ -22,7 +34,7 @@ class Settings:
 def load_settings() -> Settings:
     origins = os.environ.get("ALLOWED_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
     return Settings(
-        database_url=os.environ.get("DATABASE_URL", "postgresql://retro:retro@127.0.0.1:5433/retro"),
+        database_url=asyncpg_url(os.environ.get("DATABASE_URL", "postgresql://retro:retro@127.0.0.1:5433/retro")),
         allowed_origins=frozenset(o.strip() for o in origins.split(",") if o.strip()),
         cookie_secure=os.environ.get("COOKIE_SECURE", "0") == "1",
         fanout_poll_seconds=float(os.environ.get("FANOUT_POLL_SECONDS", "2.0")),

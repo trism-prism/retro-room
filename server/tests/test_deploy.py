@@ -1,11 +1,14 @@
 """Production pieces: same-origin SPA serving, the auth rate limit, security headers."""
 
+import asyncpg
 import httpx
 from fastapi import FastAPI
 
+from app.config import asyncpg_url
 from app.main import _serve_spa
 from app.ratelimit import RateLimiter
 
+from .conftest import TEST_URL
 from .helpers import ORIGIN, User
 
 
@@ -62,3 +65,15 @@ async def test_auth_rate_limit_and_headers_on_the_live_server(server_a):
     # Limit off again: signups work (other tests depend on it).
     u = await User(server_a.base, "after_limit").signup()
     await u.aclose()
+
+
+async def test_a_neon_style_url_connects():
+    """Neon's copy-paste URL carries channel_binding=require, which asyncpg would send to Postgres as a setting."""
+    raw = TEST_URL + ("&" if "?" in TEST_URL else "?") + "sslmode=prefer&channel_binding=require"
+    url = asyncpg_url(raw)
+    assert "channel_binding" not in url and "sslmode=prefer" in url
+    conn = await asyncpg.connect(url)
+    try:
+        assert await conn.fetchval("SELECT 1") == 1
+    finally:
+        await conn.close()
