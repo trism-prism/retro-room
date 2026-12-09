@@ -1,0 +1,22 @@
+# Render Blueprint for the free live demo (docs/DEPLOY.md). Render builds the root Dockerfile from GitHub
+# and redeploys on every push to main. The database is Neon's free plan: paste its DIRECT connection string
+# (no "-pooler" host) when Render asks for DATABASE_URL; it never goes in git.
+services:
+  - type: web
+    name: retro-room
+    runtime: docker
+    plan: free
+    region: virginia
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      # One worker on the free instance (0.1 CPU, 512 MB).
+      - key: WEB_CONCURRENCY
+        value: "1"
+      # The service's public URL, no trailing slash. If Render gives the service another name, change it here.
+      - key: ALLOWED_ORIGINS
+        value: https://retro-room.onrender.com

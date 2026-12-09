@@ -1,6 +1,6 @@
 # Task: v3-4 production build, Fly.io config, demo seed
 
-> **Superseded hosting (2026-12-08):** the demo is hosted free on Koyeb + Neon instead of Fly (trial ended). Current steps: `docs/DEPLOY.md`. The Fly steps below still work for a paid setup.
+> **Superseded hosting (2026-12-08):** the demo is hosted free on Render + Neon instead of Fly (trial ended). Current steps: `docs/DEPLOY.md`. The Fly steps below still work for a paid setup.
 
 **Branch:** `feat/v3-deploy` (base `feat/v3-templates`) · **Spec:** PRD §4.3. The owner runs every deploy; the implementer never does.
 
