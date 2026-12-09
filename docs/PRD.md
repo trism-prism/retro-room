@@ -4,9 +4,9 @@ A real-time retrospective board for a small team on a call. Everyone writes note
 
 This is the single source of truth for product and technical design. Task specs in `docs/tasks/` define per-phase acceptance criteria. `docs/EDGE_CASES.md` is the concurrency and failure contract that the code and tests reference by ID (C1, W3, …).
 
-## 1. Why this project exists
+## 1. Constraints
 
-It is a practice build in the style of a real-time, full-stack take-home (3-hour build, then a 1-hour code review where an engineer questions you on races, locks and tradeoffs), and it doubles as a portfolio piece. The constraints below copy that format on purpose:
+The project is built under a few deliberate constraints, so the sync model is its own work and every rule in it can be explained:
 
 - **Fixed stack.** React 19 + TypeScript + Vite / FastAPI + Python 3.12 + uvicorn / PostgreSQL 16 via asyncpg / FastAPI's built-in (Starlette) WebSockets / docker-compose. Don't swap the framework or the database.
 - **No libraries that solve the core problem.** No Yjs, Automerge, Liveblocks, Socket.IO rooms, react-beautiful-dnd-style sync helpers, or ORMs that hide the transaction boundaries. Small, focused libraries are fine: argon2-cffi, react-router-dom, pydantic.
@@ -32,7 +32,7 @@ No other roles. No share-by-link. No anonymous access. (The phase 3 demo sandbox
 
 ## 4. Features
 
-### 4.1 Phase 1: core (the "3-hour prompt" scope)
+### 4.1 Phase 1: core
 
 1. **Accounts.** Signup (username + email + password), login, logout. Server-side sessions in an httpOnly, SameSite=Lax cookie. Only a hash of the session token is stored. Passwords use argon2, hashed off the event loop.
 2. **Retros.** Create a retro (title). List retros I'm a member of, newest activity first, with phase badges. Open one.
@@ -98,7 +98,7 @@ Phase 3 (implemented in `feat/v3-oplog-fanout`): any number of uvicorn workers. 
 
 All IDs from the client are validated as UUIDs and **always scoped by `board_id`** in queries. An id from another board is "not found."
 
-### 5.3 The sync model (the core of the interview defense)
+### 5.3 The sync model (the core of the design)
 
 1. **One transaction per op, serialized per board.** Every mutating WS op starts with
    `UPDATE boards SET seq = seq + 1, updated_at = now() WHERE id = $1 RETURNING seq, phase, facilitator_id, vote_budget`
@@ -157,4 +157,3 @@ Server → client: `snapshot`, `op` (`{seq, op_id?, kind, changes: {notes?, grou
 
 - Phase 1: `docs/tasks/v1-core.md` acceptance list passes.
 - Phase 2: `docs/tasks/v2-polish.md` acceptance list passes.
-- The owner can answer every question in `docs/REVIEW_DRILL.md` without looking at the code.

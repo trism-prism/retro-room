@@ -8,7 +8,7 @@ React 19 + TypeScript + Vite · FastAPI + Python 3.12 · PostgreSQL 16 through a
 
 Spec: [`docs/PRD.md`](docs/PRD.md) · concurrency contract: [`docs/EDGE_CASES.md`](docs/EDGE_CASES.md) · deploy: [`docs/DEPLOY.md`](docs/DEPLOY.md) · load test: [`docs/LOADTEST.md`](docs/LOADTEST.md)
 
-**Live demo:** _coming soon (Fly.io)._ Click **Try the demo**: no signup, a private retro with two simulated teammates who write, group and vote alongside you.
+**Live demo:** _coming soon._ Click **Try the demo**: no signup, a private retro with two simulated teammates who write, group and vote alongside you.
 
 ---
 
@@ -54,7 +54,7 @@ docker run -p 8080:8080 -e DATABASE_URL=... -e ALLOWED_ORIGINS=http://127.0.0.1:
 DEMO_PASSWORD=... server/.venv/Scripts/python scripts/seed_demo.py http://127.0.0.1:8080
 ```
 
-The root `Dockerfile` serves the built SPA, `/api` and `/ws` from one uvicorn process group, so production has the same single origin as development. CI builds it, runs it against Postgres and seeds the demo through it twice (`scripts/smoke_image.sh`). Fly.io config and the owner's deploy steps are in [`docs/DEPLOY.md`](docs/DEPLOY.md).
+The root `Dockerfile` serves the built SPA, `/api` and `/ws` from one uvicorn process group, so production has the same single origin as development. CI builds it, runs it against Postgres and seeds the demo through it twice (`scripts/smoke_image.sh`). The owner's deploy steps (Koyeb and Neon on free plans, or Fly.io) are in [`docs/DEPLOY.md`](docs/DEPLOY.md).
 
 ---
 
@@ -168,7 +168,7 @@ Close codes: `1008` no access · `4001` logged out (that session's sockets close
 - **Database time for the timer.** `timer_ends_at = now() + interval`, stored. Clients compute `ends_at − (Date.now() + offset)`, where the offset comes from `server_now` (snapshot, then a pong every 25 s). A laptop clock that's 5 minutes fast still shows the right time, and a restart changes nothing.
 - **Tombstones.** Deleted notes and dissolved groups stay as rows with `deleted = true`, so a late edit or move gets `gone` and never resurrects anything.
 - **Per-recipient filtering at the edge.** Results hold raw rows, and rendering happens per socket in one place. There is no "public" serialization of a note that could leak during `write`, including group titles (which default to a note's text) and error payloads.
-- **Accept-then-close on auth failure** (see the protocol section), and **logout closes that session's sockets**, the gap the reference implementation left open.
+- **Accept-then-close on auth failure** (see the protocol section), and **logout closes that session's sockets**, so a logged-out tab can't keep receiving the board.
 - **Fan-out through an op log, not through NOTIFY payloads.** A NOTIFY payload is capped at 8 KB and is lost if a listener is disconnected when it fires. Keeping the notification as a bare `board:seq` doorbell and the data in a table makes catch-up after any blip a plain `seq > last` read, and gives every worker exactly the same input to render from. The cost is one extra insert per op and a table that grows with the board's history. The same log is what per-user undo builds on.
 - **Undo is compare-and-set, and runs as a normal op.** Each undoable op records an `undo` and a `redo` spec: the inverse op plus a precondition on what the entity must still look like (the note's text, its place, the group's title, the action item's fields). Preconditions compare values, not version numbers, because undo and redo bump versions themselves. If anyone else changed the entity since, the undo is refused and that step is dropped, so it can never overwrite a teammate's later change. When it does apply, it goes through the same handlers, so phase gates, the vote budget and tombstones still hold. Facilitator controls aren't undoable: going back a phase is already its own op.
 - **Production is one origin.** FastAPI serves the built SPA after every API route, with an `index.html` fallback for client routes and immutable caching for Vite's fingerprinted assets. Cookies stay `SameSite=Lax` and same-origin, the Origin allow-list keeps guarding WebSocket handshakes, and there's no CORS layer to get wrong.
@@ -308,7 +308,7 @@ Every ID in [`docs/EDGE_CASES.md`](docs/EDGE_CASES.md), with the test that cover
 - **Votes are refunded when their target stops being a top-level item** (a voted note gets grouped, a voted group dissolves). This only happens after stepping back from `vote` to `group`.
 - **Logout closes the sockets of that session**, not other browsers where the same user is logged in.
 - **Server and database clocks are assumed to agree** (they share a host under docker-compose). Snapshots report database time, pongs report server time.
-- No touch drag and drop (on a touch screen, group with the Move menu), and no export or share links (out of scope per the PRD).
+- No touch drag and drop (on a touch screen, group with the Move menu), and no export or share links (out of scope for now).
 
 ## Code tour
 

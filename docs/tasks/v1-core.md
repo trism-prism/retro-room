@@ -1,9 +1,9 @@
-# Task: v1-core (phase 1, the take-home-scope build)
+# Task: v1-core (phase 1, the core build)
 
 **Branch:** `feat/v1-core` · **Spec:** `docs/PRD.md` §4.1 + §5 · **Contract:** `docs/EDGE_CASES.md`
 
 ## Goal
-Build the full phase-1 feature set of retro-room in the fixed stack, correct and robust for 2–8 concurrent users. It's scoped like a 3-hour take-home but held to production-grade concurrency correctness.
+Build the full phase-1 feature set of retro-room in the fixed stack, correct and robust for 2–8 concurrent users. It's a small scope, held to production-grade concurrency correctness.
 
 ## Constraints
 - Stack: React 19 + TS (strict) + Vite, FastAPI + Python 3.12 + uvicorn, Postgres 16 via **asyncpg (raw SQL, no ORM)**, FastAPI/Starlette WebSockets, docker-compose (db, server, client).
