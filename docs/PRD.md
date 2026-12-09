@@ -61,7 +61,7 @@ No other roles. No share-by-link. No anonymous access. (The phase 3 demo sandbox
 - Horizontal scale: several uvicorn workers. Fan-out via Postgres `LISTEN/NOTIFY` on a per-board channel carrying `(board_id, seq)`. Each worker re-reads and filters per recipient locally.
 - Per-user undo/redo with server-side op logs (inverse ops through the normal path).
 - Retro templates (custom columns), carrying over unfinished action items from the previous retro.
-- Deployed demo (Fly.io or Railway, deployed by the owner only) with seeded demo accounts. Extended 2026-12-08: "Try the demo" gives each visitor a private sandbox with simulated teammates (`docs/tasks/v3-7-demo-sandbox.md`).
+- Deployed demo (Fly.io or Railway, deployed by the owner only) with seeded demo accounts. Hosting changed 2026-12-08 to Koyeb's free instance + Neon's free plan (`docs/DEPLOY.md`); the Fly config stays as the paid alternative. Extended 2026-12-08: "Try the demo" gives each visitor a private sandbox with simulated teammates (`docs/tasks/v3-7-demo-sandbox.md`).
 - A load-test write-up: ops/s per board before p99 latency degrades, and where the board row lock becomes the ceiling.
 
 ### 4.4 Out of scope (all phases unless phase 3 says otherwise)

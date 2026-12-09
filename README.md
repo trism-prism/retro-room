@@ -8,7 +8,7 @@ React 19 + TypeScript + Vite · FastAPI + Python 3.12 · PostgreSQL 16 through a
 
 Spec: [`docs/PRD.md`](docs/PRD.md) · concurrency contract: [`docs/EDGE_CASES.md`](docs/EDGE_CASES.md) · deploy: [`docs/DEPLOY.md`](docs/DEPLOY.md) · load test: [`docs/LOADTEST.md`](docs/LOADTEST.md)
 
-**Live demo:** _coming soon (Fly.io)._ Click **Try the demo**: no signup, a private retro with two simulated teammates who write, group and vote alongside you.
+**Live demo:** _coming soon (free tier on Koyeb; the first visit after a quiet hour takes a few seconds to wake)._ Click **Try the demo**: no signup, a private retro with two simulated teammates who write, group and vote alongside you.
 
 ---
 
@@ -54,7 +54,7 @@ docker run -p 8080:8080 -e DATABASE_URL=... -e ALLOWED_ORIGINS=http://127.0.0.1:
 DEMO_PASSWORD=... server/.venv/Scripts/python scripts/seed_demo.py http://127.0.0.1:8080
 ```
 
-The root `Dockerfile` serves the built SPA, `/api` and `/ws` from one uvicorn process group, so production has the same single origin as development. CI builds it, runs it against Postgres and seeds the demo through it twice (`scripts/smoke_image.sh`). Fly.io config and the owner's deploy steps are in [`docs/DEPLOY.md`](docs/DEPLOY.md).
+The root `Dockerfile` serves the built SPA, `/api` and `/ws` from one uvicorn process group, so production has the same single origin as development. CI builds it, runs it against Postgres and seeds the demo through it twice (`scripts/smoke_image.sh`). It's hosted free on Koyeb with a Neon database: setup, free-tier limits and why there's no keep-alive pinger are in [`docs/DEPLOY.md`](docs/DEPLOY.md).
 
 ---
 
@@ -181,7 +181,7 @@ Close codes: `1008` no access · `4001` logged out (that session's sockets close
 
 ## How it was verified
 
-- **Server: 80 pytest cases over real sockets** against real uvicorn instances and a separate database, so concurrent clients genuinely race on the row locks. The multi-worker tests run a second server whose safety poll is 30 s, so anything it delivers within a test came through LISTEN/NOTIFY or the reconnect catch-up. A few unit tests drive the room sender directly with fake sockets (ordering, gap skip, slow consumers).
+- **Server: 81 pytest cases over real sockets** against real uvicorn instances and a separate database, so concurrent clients genuinely race on the row locks. The multi-worker tests run a second server whose safety poll is 30 s, so anything it delivers within a test came through LISTEN/NOTIFY or the reconnect catch-up. A few unit tests drive the room sender directly with fake sockets (ordering, gap skip, slow consumers).
 - **Client: 13 `node --test` cases** for the sync store (seq ordering, gap → resync, optimistic confirm and rollback, reconnect), the timer math and the API client. They use Node's built-in runner and type stripping, so no test framework is added.
 - **Mutation checks:** each of the five phase-1 guard tests (W1, C4, C6, P1, C3) fails when its guarding line is removed, and the simulator's leak check fails when the placeholder branch in `present_note` is disabled. Removing the NOTIFY makes M2 and M6 fail; removing the reconnect catch-up makes M3 fail; removing the undo precondition makes U1 fail; removing the column check makes X1 fail. For sandboxes, letting guests invite or be invited makes D3 fail, dropping the expiry check on sessions makes D2 fail, making the step claim non-atomic makes D4 fail, and dropping the restart of a driver that stopped mid-reload makes the D4 rejoin test fail.
 - **`scripts/simulate.py --users 8 --seconds 60 --restart --workers 2`**: 8 clients spread over two worker processes, one of which is killed and restarted mid-run, with undo and redo mixed into every phase and a random template. Three consecutive passes; one of them:
@@ -292,6 +292,7 @@ Every ID in [`docs/EDGE_CASES.md`](docs/EDGE_CASES.md), with the test that cover
 
 ## Known limitations
 
+- **The hosted demo runs on free tiers.** It sleeps after an idle hour and takes a few seconds to wake, and the database has a monthly compute budget (about 400 awake hours). If a month's budget runs out, the demo is down until the next month. Details in `docs/DEPLOY.md`.
 - **Simulated teammates only act while you have the live demo retro open**, and only up to 20 minutes per visit. They're scripted: they write the same notes in every sandbox and don't react to what you write.
 - **A demo guest can't become a real account.** Signing up starts fresh; the sandbox is deleted on schedule.
 
